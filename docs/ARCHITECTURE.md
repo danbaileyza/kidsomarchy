@@ -106,6 +106,14 @@ is asked to start a fresh chat), which keeps one call under about $1 on Opus
   likely next step.
 - Each kid action may cause at most 8 API calls.
 
+**Checked against the real API on 2026-11-27** (Opus 5.5, effort medium, with
+the refusal fallback on): the request shape is accepted; a "bouncing ball"
+game took two calls and cost $0.044, and the ledger matched the reported
+`usage` to the token (`usage.iterations` entries carry `"model": null`, which
+is priced at the response's model). With replies forced down to 256 tokens,
+cut-off turns with half-written tool calls were echoed back without errors and
+the model carried on in smaller files.
+
 The system prompt is `data/workshop-system-prompt.md`, compiled in. It makes
 Workshop a building tool, not a companion: it says it is an AI, has no persona
 or memory, keeps personal details out, refuses grown-up content, and for

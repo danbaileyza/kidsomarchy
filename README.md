@@ -16,7 +16,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | `kidsd`, the service kids' apps talk to | Works in development; tested against a fake API |
 | `kidsctl`, parent settings | `models`, `show` and `set workshop.*` work |
 | Kids TV | Plays approved videos with the guard on, tested on this machine |
-| Workshop app | Not started; the service side is done but has never made a real API call |
+| Workshop app | Not started; the service side works against the real API |
 | Quests | Not started |
 | Packaging, install | Not started; nothing has been installed |
 | youtube.com blocked in the browser | Not started; required |
