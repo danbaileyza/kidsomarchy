@@ -11,14 +11,33 @@
 #include <QRegularExpression>
 #include <QSet>
 
-Backend::Backend(QString socketPath, Guard *guard, QObject *parent)
-    : QObject(parent), m_socketPath(std::move(socketPath)), m_guard(guard) {
+#include <pwd.h>
+#include <sys/socket.h>
+
+qint64 Backend::serviceUid() {
+    const struct passwd *pw = getpwnam("kidsd");
+    return pw ? qint64(pw->pw_uid) : -1;
+}
+
+Backend::Backend(QString socketPath, qint64 serverUid, Guard *guard, QObject *parent)
+    : QObject(parent), m_socketPath(std::move(socketPath)), m_serverUid(serverUid), m_guard(guard) {
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
+        // Whoever owns the socket file, only the kidsd account may answer,
+        // so a kid can't stand in a server of their own.
+        struct ucred cred {};
+        socklen_t len = sizeof(cred);
+        if (m_serverUid < 0 || getsockopt(int(m_socket.socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0
+            || qint64(cred.uid) != m_serverUid) {
+            m_status = "untrusted";
+            m_socket.abort();
+            emit changed();
+            return;
+        }
         request({{"op", "hello"}});
         request({{"op", "tv.shelf"}});
     });
     connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] {
-        if (m_status == "not_a_kid") return;
+        if (m_status == "not_a_kid" || m_status == "untrusted") return;
         m_status = "no_daemon";
         emit changed();
     });

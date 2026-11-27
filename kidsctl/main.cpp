@@ -4,6 +4,7 @@
 //   kidsctl show [--kid USER]              effective settings
 //   kidsctl set KEY VALUE [--kid USER]     change one setting
 //   kidsctl browser groups|render|apply|status   kids' Chromium policy
+//   kidsctl transcripts [--kid USER] [--days N] [--flags]   what Workshop heard and said
 //
 // Every change is validated with the same code the daemon uses, then saved
 // atomically; the daemon notices the new file on its own. In production the
@@ -16,7 +17,10 @@
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDate>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -74,7 +78,10 @@ int main(int argc, char *argv[]) {
     QCommandLineOption browserData("browser-data", "Browser policy data.", "path", "/usr/share/kidsomarchy/browser-policy.json");
     QCommandLineOption policyDir("policy-dir", "Write browser policies here instead of /etc (for testing).", "dir");
     QCommandLineOption dryRun("dry-run", "Show what browser apply would do.");
-    cli.addOptions({kid, settingsPath, modelsPath, browserData, policyDir, dryRun});
+    QCommandLineOption stateDir("state", "kidsd state directory.", "dir", "/var/lib/kidsomarchy");
+    QCommandLineOption days("days", "transcripts: how many days back (default 1, today).", "n", "1");
+    QCommandLineOption flagsOnly("flags", "transcripts: only what Workshop flagged for a grown-up, and refusals.");
+    cli.addOptions({kid, settingsPath, modelsPath, browserData, policyDir, dryRun, stateDir, days, flagsOnly});
     cli.addPositionalArgument("command", "models | show | set KEY VALUE | browser groups|render|apply|status");
     cli.process(app);
 
@@ -84,6 +91,39 @@ int main(int argc, char *argv[]) {
     ModelCatalog models;
     QString error;
     if (!models.load(cli.value(modelsPath), &error)) return fail(error);
+
+    if (args[0] == "transcripts") {
+        // Read-only. The state directory belongs to the kidsd service, so
+        // this needs sudo in production.
+        const auto base = cli.value(stateDir) + "/transcripts";
+        if (!QFileInfo(base).isReadable()) return fail("cannot read " + base + " (try sudo)");
+        QStringList kids = cli.isSet(kid) ? QStringList{cli.value(kid)} : QDir(base).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+        const int n = qBound(1, cli.value(days).toInt(), 366);
+        int flagged = 0;
+        for (const auto &k : kids) {
+            for (int d = n - 1; d >= 0; --d) {
+                const auto day = QDate::currentDate().addDays(-d).toString(Qt::ISODate);
+                QFile file(base + "/" + k + "/" + day + ".jsonl");
+                if (!file.open(QIODevice::ReadOnly)) continue;
+                bool header = false;
+                while (!file.atEnd()) {
+                    const auto o = QJsonDocument::fromJson(file.readLine()).object();
+                    const bool isFlag = o.contains("flag");
+                    if (cli.isSet(flagsOnly) && !isFlag) continue;
+                    if (!header) {
+                        out << "== " << k << "  " << day << "\n";
+                        header = true;
+                    }
+                    if (isFlag) ++flagged;
+                    const auto role = o.value("role").toString();
+                    out << o.value("time").toString().mid(11, 5) << "  " << o.value("project").toString() << "  "
+                        << (isFlag ? "*** " : "") << role << ": " << o.value("text").toString().replace('\n', "\n        ") << "\n";
+                }
+            }
+        }
+        if (cli.isSet(flagsOnly) && flagged == 0) out << "Nothing flagged.\n";
+        return 0;
+    }
 
     if (args[0] == "models") {
         for (const auto &m : models.selectable())

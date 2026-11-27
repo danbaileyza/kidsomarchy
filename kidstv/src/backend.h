@@ -16,9 +16,12 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList videos READ videos NOTIFY changed)
 
 public:
-    Backend(QString socketPath, Guard *guard, QObject *parent = nullptr);
+    Backend(QString socketPath, qint64 serverUid, Guard *guard, QObject *parent = nullptr);
 
-    QString status() const { return m_status; } // loading | ready | no_daemon | not_a_kid | error
+    // The uid of the kidsd system account, or -1 if it doesn't exist.
+    static qint64 serviceUid();
+
+    QString status() const { return m_status; } // loading | ready | no_daemon | not_a_kid | untrusted | error
     QString kidName() const { return m_kidName; }
     QVariantList videos() const { return m_videos; }
 
@@ -39,6 +42,7 @@ private:
     void onLine(const QJsonObject &reply);
 
     QString m_socketPath;
+    qint64 m_serverUid;
     Guard *m_guard;
     QLocalSocket m_socket;
     QString m_status = "loading";

@@ -119,6 +119,11 @@ Workshop a building tool, not a companion: it says it is an AI, has no persona
 or memory, keeps personal details out, refuses grown-up content, and for
 anything worrying tells the kid to talk to a grown-up and flags it.
 
+**For parents:** `sudo kidsctl transcripts` shows today's Workshop
+conversations (`--days 7`, `--kid jamie`), and `sudo kidsctl transcripts
+--flags` shows only what Workshop flagged for a grown-up and anything it
+refused. Nothing notifies the parent yet; check it regularly.
+
 **Anthropic's rules.** The usage policy requires products used by minors to
 follow its guidance for organisations serving minors. That guidance asks for AI
 disclosure (the prompt and the app), content moderation, and monitoring
@@ -172,18 +177,24 @@ the shelf at the end all behave as designed. The app enforces:
   the shelf, before the end screen can show suggestions.
 - The browsing profile is off the record: no cookies or history are kept.
 - A style sheet injected into the player frame (`kidstv/src/hide-overlays.js`)
-  hides everything YouTube draws over the video: its whole control layer
-  (title, channel icon, logo, play/pause symbol), the related-videos button
-  with its thumbnails, the recommendations panel, end-screen tiles and cards.
-  Captions stay.
+  fails closed: everything in the frame is invisible except the video and its
+  captions. YouTube's control layer (title, channel icon, logo, play/pause
+  symbol), the related-videos button with its thumbnails, the recommendations
+  panel, end-screen tiles, cards and anything YouTube adds later all stay
+  hidden.
+- Kids TV only accepts answers from the kidsd service account, checked with
+  `SO_PEERCRED`, so a kid can't run a server of their own that serves any
+  shelf. `--dev`, `--play` and `--check-end` exist only in development builds
+  (`bin/build` defines `KIDSOMARCHY_DEV`; the package build won't).
 
 **What the probe found (2026-11-27).** YouTube's current embedded player
 (`ytm-*` components) draws a related-videos button with stacked thumbnails of
 other videos during playback, even with `controls=0`, and keeps twelve
 recommendations ready in the page. The kids couldn't click them (the player
-takes no input), but they could see them. With the style sheet, the probe found
-none of these visible in any frame of a full run (play, jump ahead, pause,
-resume, end). `kidstv --dev --play ID --check-end DIR` repeats the check: it
+takes no input), but they could see them. With the fail-closed style sheet, the probe
+found nothing visible except the video and captions in 36 checks over two full
+runs (play, jump ahead, pause, resume, end) of two different videos. That is a
+small sample, so keep rerunning it. `kidstv --dev --play ID --check-end DIR` repeats the check: it
 saves the window every two seconds and logs, per overlay, how many are visible.
 YouTube renames these elements now and then, so rerun it after YouTube changes
 and update the style sheet.
@@ -230,7 +241,11 @@ still opened example.com, so it skips a policy file it can't read.
 needs a kid account. Repo A checked the same arrangement in a VM.
 
 **Not covered:** Firefox or Zen if installed (`kidsctl browser status` warns),
-and browsers a kid could install without root (Flatpak `--user`, an AppImage).
+browsers a kid could install without root (Flatpak `--user`, an AppImage),
+and **`mpv` and `yt-dlp`, which Omarchy installs**: from a terminal,
+`mpv <youtube link>` plays any video. They need to be unavailable to kids'
+accounts (for example owned by a parents' group, mode 0750, re-applied after
+updates by a pacman hook), which needs root; not built yet.
 Blocking those needs something below the browser, such as per-account DNS or
 firewall rules; that's later work.
 

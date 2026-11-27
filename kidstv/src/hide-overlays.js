@@ -1,28 +1,16 @@
-// Injected into YouTube's player frame. Hides everything the player draws on
-// top of the video that could show other videos: the related-videos button
-// and its thumbnails, the recommendations panel, end-screen tiles, cards, the
-// title bar and channel button, and the pause overlay. Found by probing the
-// live player (kidstv --dev --play ID --check-end DIR); YouTube renames these
-// from time to time, so the broad [class*=...] rules catch new names too.
+// Injected into YouTube's player frame. Fails closed: every element in the
+// frame is made invisible, then only the video and its captions are shown
+// again. Anything YouTube adds or renames (related videos, recommendations,
+// end screens, cards, title bar, logo) therefore stays hidden by default.
+// kidstv --dev --play ID --check-end DIR counts anything else still visible.
 (function () {
     if (location.hostname !== "www.youtube-nocookie.com") return;
 
-    // ytm-custom-control is the player's whole control layer (title, channel
-    // icon, YouTube logo, play/pause symbol, related-videos button). It is
-    // drawn even with controls off; Kids TV draws its own controls instead.
-    // Captions are a separate layer and stay.
     const css = `
-      ytm-custom-control, .ytmCustomControlHost, .ytmWatchPlayerControlsHost,
-      .ytmFullscreenRelatedVideosEntryPointViewModelHost,
-      .ytFullscreenVideoRecommendationsHost,
-      .ytmSlimMetadataButtonRendererHost,
-      [class*="RelatedVideos"], [class*="VideoRecommendations"],
-      [class*="Endscreen"], [class*="endscreen"],
-      .ytp-ce-element, .ytp-endscreen-content, .ytp-pause-overlay,
-      .ytp-cards-teaser, .ytp-cards-button, .ytp-chrome-top,
-      .ytp-watermark, .ytp-youtube-button {
-        display: none !important;
-        visibility: hidden !important;
+      body * { visibility: hidden !important; pointer-events: none !important; }
+      video.video-stream,
+      .ytp-caption-window-container, .ytp-caption-window-container * {
+        visibility: visible !important;
       }`;
 
     function add() {

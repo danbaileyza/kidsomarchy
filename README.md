@@ -21,7 +21,8 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | Packaging, install | Not started; nothing has been installed |
 | Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser` writes it; not yet applied or checked live on a real kid account |
 | Adding kids and videos | Edit the settings JSON by hand for now; no playlists, channels or "ask for a video" queue yet |
-| Transcripts and flags for parents | Written to `/var/lib/kidsomarchy/transcripts/`; no viewer yet |
+| Transcripts and flags for parents | `sudo kidsctl transcripts [--flags]`; no notification yet |
+| `mpv` and `yt-dlp` (installed by Omarchy) | Not blocked yet for kids; required |
 
 ## Build and test
 

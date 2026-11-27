@@ -4,5 +4,7 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 mkdir -p "$ROOT/build"
 cd "$ROOT/build"
-qmake6 "$ROOT/kidsomarchy.pro"
+# Development build: adds --dev and the test switches to the apps. The
+# package build leaves KIDSOMARCHY_DEV out.
+qmake6 "$ROOT/kidsomarchy.pro" "DEFINES+=KIDSOMARCHY_DEV"
 make -j"$(nproc)"

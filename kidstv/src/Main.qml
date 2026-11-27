@@ -62,7 +62,7 @@ ApplicationWindow {
     // every two seconds until a while after the video ends. This is how the
     // end-of-video and pause behaviour is checked by eye.
     property int checkStep: 0
-    readonly property string overlayProbe: "(function(){function vis(e){var s=getComputedStyle(e);var r=e.getBoundingClientRect();return s.display!='none'&&s.visibility!='hidden'&&parseFloat(s.opacity)>0&&r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;}var out={};['ytmCustomControlHost','ytFullscreenVideoRecommendationsHost','ytFullscreenVideoRecommendationsRecommendation','ytmFullscreenRelatedVideosEntryPointViewModelHost','ytmSlimMetadataButtonRendererHost','ytp-chrome-top','ytp-ce-element','ytp-pause-overlay','ytp-endscreen-content'].forEach(function(c){var all=document.getElementsByClassName(c);if(!all.length)return;var v=0;for(var k=0;k<all.length;k++)if(vis(all[k]))v++;out[c]=v+'/'+all.length;});return JSON.stringify(out);})()"
+    readonly property string overlayProbe: "(function(){var bad=[];document.querySelectorAll('body *').forEach(function(e){var cs=getComputedStyle(e);if(cs.visibility!=='visible'||cs.display==='none'||parseFloat(cs.opacity)===0)return;var r=e.getBoundingClientRect();if(r.width<1||r.height<1||r.bottom<0||r.right<0||r.top>innerHeight||r.left>innerWidth)return;if(e.matches('video.video-stream')||e.closest('.ytp-caption-window-container'))return;bad.push(e.tagName+'.'+String(e.className).split(' ')[0]);});return JSON.stringify({visibleOther:bad.length,examples:bad.slice(0,5).join(',')});})()"
     Timer {
         interval: 2000
         repeat: true
@@ -109,6 +109,7 @@ ApplicationWindow {
                 : backend.status === "loading" ? qsTr("Getting your videos...")
                 : backend.status === "no_daemon" ? qsTr("Kids TV can't reach the computer's helper. Ask a grown-up.")
                 : backend.status === "not_a_kid" ? qsTr("Kids TV is for kids' accounts.")
+                : backend.status === "untrusted" ? qsTr("Kids TV couldn't check the computer's helper. Ask a grown-up.")
                 : backend.status === "error" ? qsTr("Something went wrong. Ask a grown-up.")
                 : backend.videos.length === 0 ? qsTr("No videos yet. Ask a grown-up to add some!")
                 : ""
