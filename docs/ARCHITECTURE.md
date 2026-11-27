@@ -1,0 +1,173 @@
+# Architecture
+
+Kids Omarchy is a set of apps and one background service that sit on top of
+Omarchy. Accounts, the parent password, screen time and the lock screen come
+from upstream Omarchy's kids work (omacom/omarchy #9750, #11196, #16920);
+this project adds what upstream doesn't: Kids TV, Workshop and Quests. See
+`REVIEW.md` for how we got here.
+
+Everything is C++ and Qt, built with qmake, like Omarchy's own apps. There is
+no official Anthropic SDK for C++, so Workshop talks to the Messages API over
+plain HTTP (`core/anthropic.cpp`).
+
+## Pieces
+
+```text
+                     kid's session (their own Unix account)
+  ┌──────────┐  ┌──────────┐  ┌──────────┐
+  │ kidstv   │  │ workshop │  │ quests   │      apps the kid uses
+  └────┬─────┘  └────┬─────┘  └────┬─────┘
+       │ JSON lines over /run/kidsomarchy/kidsd.sock
+       ▼             ▼             ▼
+  ┌─────────────────────────────────────────┐
+  │ kidsd  (system user "kidsd")            │──► api.anthropic.com
+  │  who is asking: SO_PEERCRED uid → kid   │    (key held only here)
+  │  settings, model allowlist, ledger,     │
+  │  Workshop conversations, transcripts    │
+  └─────────────────────────────────────────┘
+       ▲
+       │ edits /etc/kidsomarchy/settings.json
+  ┌──────────┐
+  │ kidsctl  │  the parent's command (sudo; later `omarchy-parent`)
+  └──────────┘
+```
+
+| Directory | What |
+| --- | --- |
+| `core/` | Static library: settings, model catalog and prices, ledger, identity, Workshop conversation, HTTP client |
+| `kidsd/` | The daemon |
+| `kidsctl/` | Parent settings command |
+| `kidstv/` | Kids TV app |
+| `workshop/`, `quests/` | Not started; see their READMEs |
+| `data/` | `models.json` (allowlist and prices), the Workshop system prompt, an example settings file |
+| `systemd/` | Service unit and sysusers entry (not installed yet) |
+| `tests/` | Qt Test suites; `bin/test` runs them offscreen |
+
+## Trust boundaries
+
+**Kid → kidsd.** The socket is open to every local account, and the daemon
+asks the kernel who connected (`SO_PEERCRED`). Each kid has their own
+account, so a kid can't pretend to be a sibling, and an account that isn't a
+kid in the settings gets `not_a_kid` and nothing else. Accounts below uid 1000
+are never kids. This works on stock Omarchy today and doesn't depend on the
+upstream PRs landing.
+
+**The conversation lives in the daemon.** The Workshop app sends only what the
+kid typed and the results of tool calls the daemon gave it. The system prompt,
+tool list, model, effort and history never come from the client, so a kid's
+process can't forge earlier turns or add instructions. Tool results must
+answer exactly the calls that were issued. History is only appended to.
+
+**Files stay with the kid.** Workshop's file tools (write, read, list,
+preview) run inside the Workshop app, as the kid, inside `~/Workshop/<project>`.
+The daemon never writes into a kid's home; a privileged writer there would be
+open to symlink tricks. The one tool the daemon runs itself is
+`flag_for_grown_up`, which only records a note for the parent.
+
+**The key.** In production the API key is a systemd credential
+(`ImportCredential=kidsomarchy.anthropic-key`, from `/etc/credstore/`),
+readable by kidsd alone, while it runs. Kids never see it. With no key, kidsd
+still runs (Kids TV works) and Workshop reports that it isn't set up.
+
+**The settings file** `/etc/kidsomarchy/settings.json` is owned by root and
+mode 0644, so the daemon's own user can read it. It holds no secrets.
+
+**Money.** Every model a parent can choose is in `data/models.json` with its
+price. kidsctl and the daemon refuse anything else, because the daily cap needs
+a price. Each response's `usage` is priced (per attempt when a refusal fallback
+ran on another model) and added to the kid's ledger; a model the catalog
+doesn't know is priced at the highest known rate, and a turn is never charged
+less than its top-level `usage`. Haiku 5.5 is priced at its higher
+(over-100K-token) rate.
+
+The cap is checked before every API call, and a kid has one Workshop request
+in flight at a time across all projects. So the cap can be overshot by at most
+one call. A project's conversation stops growing at about 150K tokens (the kid
+is asked to start a fresh chat), which keeps one call under about $1 on Opus
+5.5 even with nothing cached. In practice caching makes calls far cheaper.
+
+## Workshop and the API
+
+- Model: `workshop.model`, default `claude-opus-5-5`, settable machine-wide
+  or per kid (`kidsctl set workshop.model claude-sonnet-5-5 --kid sam`).
+- Effort: `workshop.effort`, default `medium` (Opus 5.5's own default).
+  Thinking is left to the model's adaptive default.
+- Refusal fallback: on by default (`fallbacks: "default"` with the
+  `server-side-fallback-2026-07-01` beta) so a false-positive decline is
+  retried on another model. `kidsctl set workshop.refusal_fallback false`
+  turns it off. When the final answer is still a refusal, the project's
+  conversation starts over, the kid gets a gentle "let's build something
+  else", and the transcript marks it for the parent.
+- Caching: automatic (`cache_control` at the top level), so each turn reads
+  the conversation so far from cache.
+- Requests are non-streaming with `max_tokens` 16000. A cut-off reply gets an
+  error result for any half-written tool call and a "carry on" note, and the
+  daemon continues. Streaming would make the kid's wait feel shorter and is a
+  likely next step.
+- Each kid action may cause at most 8 API calls.
+
+The system prompt is `data/workshop-system-prompt.md`, compiled in. It makes
+Workshop a building tool, not a companion: it says it is an AI, has no persona
+or memory, keeps personal details out, refuses grown-up content, and for
+anything worrying tells the kid to talk to a grown-up and flags it.
+
+**Anthropic's rules.** The usage policy requires products used by minors to
+follow its guidance for organisations serving minors. That guidance asks for AI
+disclosure (the prompt and the app), content moderation, and monitoring
+(transcripts and flags). API inputs and outputs are deleted within 30 days by
+default and aren't used for training (privacy.claude.com, read 2026-11-27).
+Not yet read: the Commercial Terms, the child-safety guidance for developers,
+and the age terms. Read those before the kids use Workshop.
+
+## Kids TV
+
+Checked on this machine (Qt WebEngine 6.11) with the guard on, by saving the
+app's window while it ran (`kidstv --dev --play ID --check-end DIR`):
+playback, our pause cover, the last seconds of a video, and the jump back to
+the shelf at the end all behave as designed. The app enforces:
+
+- The page is ours, loaded from memory with a fixed `https://kidstv.local/`
+  origin. The only frame allowed in it is
+  `www.youtube-nocookie.com/embed/<id>` for an approved id.
+- No navigation anywhere else: youtube.com, channels and links are blocked
+  at the request level (`kidstv/src/guard.cpp`), and new windows are refused.
+- YouTube's controls are off and the web view takes no input. The app draws
+  its own Back and Play/Pause controls on top.
+- Whenever the player isn't playing (loading or paused) the app covers it,
+  so YouTube's pause screen and its "More videos" never show.
+- When a video ends, the app replaces the page straight away and returns to
+  the shelf, before the end screen can show suggestions.
+- The browsing profile is off the record: no cookies or history are kept.
+
+Seen in that check: for the first seconds of playback YouTube shows its title
+bar, channel icon and logo over the video. They can't be clicked, and they
+aren't suggestions. **Not yet checked:** a video whose creator added
+end-screen cards or info cards; the player draws those during playback, so
+the pause cover and end handler don't hide them. If they show, the fix is to
+cover or cut the last 20 seconds.
+
+Also seen: the guard blocks Google's anti-bot script
+(`www.google.com/js/th/...`) and playback still works. If YouTube starts asking
+the player to prove it isn't a bot, that host may need allowing.
+
+**Still required:** blocking `youtube.com` in the kids' web browser. Without
+that, a kid can open YouTube in Chromium and the recommendations come back.
+The block belongs in Chromium's managed policy, which Omarchy 4.5 manages
+through `install/helpers/browser-policy.sh`. Repo A's per-age policy files are
+the model to follow; this needs care so it doesn't fight Omarchy's own policy.
+
+## Running it in development
+
+Nothing needs root, and nothing touches the real API:
+
+```sh
+bin/test                                    # all tests, offscreen
+build/kidsd/kidsd --dev --dev-kid jamie \
+  --settings data/settings.example.json --models data/models.json
+build/kidstv/kidstv --dev                   # in another terminal
+```
+
+`--dev` puts the socket in `$XDG_RUNTIME_DIR` and state in `./dev-state`, and
+`--dev-kid` treats your own account as that kid. Without `--key-file` Workshop
+reports that it isn't set up; with a key it makes real, billed API calls.
+`KIDSTV_DEBUG=1` logs player events and every blocked request.

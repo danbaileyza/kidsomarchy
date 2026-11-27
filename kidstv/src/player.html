@@ -1,0 +1,47 @@
+<!doctype html>
+<!--
+  The Kids TV player page. YouTube's own controls are off and the app covers
+  the player with its own controls, so a kid never clicks into YouTube's UI.
+  The page reports player events as console lines starting with "KTV" for the
+  app to act on: at the end of a video the app goes straight back to the
+  shelf, before YouTube can show suggestions.
+-->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #player { position: absolute; inset: 0; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<div id="player"></div>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+  var player = null;
+  function report(what) { console.log("KTV " + what); }
+  function onYouTubeIframeAPIReady() {
+    player = new YT.Player("player", {
+      host: "https://www.youtube-nocookie.com",
+      videoId: "{{VIDEO}}",
+      width: "100%",
+      height: "100%",
+      playerVars: {
+        autoplay: 1, controls: 0, rel: 0, fs: 0, disablekb: 1, playsinline: 1,
+        iv_load_policy: 3, cc_load_policy: 0, origin: "https://kidstv.local"
+      },
+      events: {
+        onReady: function () { report("ready " + Math.round(player.getDuration())); player.playVideo(); },
+        onStateChange: function (e) { report("state " + e.data); },
+        onError: function (e) { report("error " + e.data); }
+      }
+    });
+    setInterval(function () {
+      if (player && player.getCurrentTime) report("time " + Math.round(player.getCurrentTime()) + " " + Math.round(player.getDuration()));
+    }, 1000);
+  }
+  function ktvPlay() { if (player) player.playVideo(); }
+  function ktvPause() { if (player) player.pauseVideo(); }
+</script>
+</body>
+</html>

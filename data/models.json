@@ -1,0 +1,45 @@
+{
+  "_comment": "Models a parent may pick for Workshop, with prices in USD per million tokens. kidsctl refuses any model not listed with selectable=true, because the daily spending cap needs a price. Entries with selectable=false are only here so a server-side refusal fallback (which can run on another model) is still priced. Prices from Anthropic's model table as cached 2026-11-03; cache_write assumes the 5-minute rate of 1.25x input. Haiku 5.5 is priced at its rate for prompts over 100K tokens ($0.10/$0.50 below that), so the cap errs toward stopping early. Re-check before relying on the cap.",
+  "default": "claude-opus-5-5",
+  "models": [
+    {
+      "id": "claude-opus-5-5",
+      "label": "Claude Opus 5.5 (best builds)",
+      "selectable": true,
+      "input": 4.0,
+      "output": 20.0,
+      "cache_read": 0.20,
+      "cache_write": 5.0,
+      "efforts": ["low", "medium", "high", "xhigh", "max"],
+      "default_effort": "medium",
+      "fallbacks": true
+    },
+    {
+      "id": "claude-sonnet-5-5",
+      "label": "Claude Sonnet 5.5 (cheaper)",
+      "selectable": true,
+      "input": 2.0,
+      "output": 10.0,
+      "cache_read": 0.10,
+      "cache_write": 2.5,
+      "efforts": ["low", "medium", "high", "xhigh", "max"],
+      "default_effort": "medium",
+      "fallbacks": true
+    },
+    {
+      "id": "claude-haiku-5-5",
+      "label": "Claude Haiku 5.5 (cheapest)",
+      "selectable": true,
+      "input": 0.50,
+      "output": 2.50,
+      "cache_read": 0.05,
+      "cache_write": 0.625,
+      "efforts": ["low", "medium", "high", "xhigh", "max"],
+      "default_effort": "medium",
+      "fallbacks": false
+    },
+    { "id": "claude-opus-5", "selectable": false, "input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25 },
+    { "id": "claude-opus-4-8", "selectable": false, "input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25 },
+    { "id": "claude-sonnet-5", "selectable": false, "input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.5 }
+  ]
+}

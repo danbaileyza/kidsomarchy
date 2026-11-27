@@ -1,0 +1,40 @@
+# Not installed yet. Install with the package once it exists; see docs/ARCHITECTURE.md.
+[Unit]
+Description=Kids Omarchy daemon (Kids TV shelf, Workshop)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kidsd
+Group=kidsd
+ExecStart=/usr/bin/kidsd
+# The socket lives here; kids connect, and the daemon decides per caller.
+RuntimeDirectory=kidsomarchy
+RuntimeDirectoryMode=0755
+# Ledger and transcripts. Not readable by kids.
+StateDirectory=kidsomarchy
+StateDirectoryMode=0750
+# The API key, from /etc/credstore/kidsomarchy.anthropic-key, readable only by
+# this service while it runs. ImportCredential (unlike LoadCredential) leaves a
+# missing key out instead of failing the unit, so Kids TV keeps working and
+# Workshop says it isn't set up. Verify on the first real install.
+ImportCredential=kidsomarchy.anthropic-key
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

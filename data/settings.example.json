@@ -1,0 +1,19 @@
+{
+  "kids": [
+    { "user": "jamie", "name": "Jamie", "age": 7 },
+    { "user": "sam", "name": "Sam", "age": 9, "workshop": { "daily_budget_usd": 1.5 } }
+  ],
+  "workshop": {
+    "enabled": true,
+    "model": "claude-opus-5-5",
+    "effort": "medium",
+    "daily_budget_usd": 1.0,
+    "hours": { "start": "15:00", "end": "19:00" },
+    "refusal_fallback": true
+  },
+  "tv": {
+    "videos": [
+      { "id": "aqz-KE-bpKQ", "title": "Big Buck Bunny", "kids": ["*"] }
+    ]
+  }
+}

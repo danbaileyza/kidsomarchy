@@ -1,0 +1,382 @@
+// Tests for the shared core: settings, models and prices, the spending
+// ledger, identity, and the Workshop conversation. Then one end-to-end run of
+// the daemon against a fake API server, so nothing reaches the real API.
+
+#include "identity.h"
+#include "ledger.h"
+#include "models.h"
+#include "server.h"
+#include "settings.h"
+#include "workshop.h"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLocalSocket>
+#include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <unistd.h>
+
+namespace {
+
+QJsonObject parse(const char *json) { return QJsonDocument::fromJson(json).object(); }
+
+ModelCatalog catalog() {
+    ModelCatalog m;
+    QString error;
+    if (!m.load(QStringLiteral(SOURCE_ROOT "/data/models.json"), &error)) qFatal("%s", qPrintable(error));
+    return m;
+}
+
+const char *kSettings = R"({
+  "kids": [
+    {"user": "jamie", "name": "Jamie", "age": 7},
+    {"user": "sam", "name": "Sam", "age": 9, "workshop": {"model": "claude-sonnet-5-5", "daily_budget_usd": 2}}
+  ],
+  "workshop": {"enabled": true, "daily_budget_usd": 1},
+  "tv": {"videos": [
+    {"id": "aqz-KE-bpKQ", "title": "Bunny"},
+    {"id": "abcdefghijk", "title": "Only Sam", "kids": ["sam"]}
+  ]}
+})";
+
+// A tiny HTTP server standing in for the Messages API. It records each
+// request and answers with the next canned response.
+class FakeApi : public QObject {
+public:
+    QTcpServer server;
+    QList<QJsonObject> responses;
+    QList<QJsonObject> requests;
+    QList<QByteArray> betaHeaders;
+
+    FakeApi() {
+        server.listen(QHostAddress::LocalHost);
+        connect(&server, &QTcpServer::newConnection, this, [this] {
+            auto *s = server.nextPendingConnection();
+            auto buffer = std::make_shared<QByteArray>();
+            connect(s, &QTcpSocket::readyRead, this, [this, s, buffer] {
+                buffer->append(s->readAll());
+                const auto headerEnd = buffer->indexOf("\r\n\r\n");
+                if (headerEnd < 0) return;
+                const auto headers = buffer->left(headerEnd);
+                qsizetype length = 0;
+                QByteArray beta;
+                for (const auto &line : headers.split('\n')) {
+                    const auto lower = line.toLower();
+                    if (lower.startsWith("content-length:")) length = line.mid(15).trimmed().toLongLong();
+                    if (lower.startsWith("anthropic-beta:")) beta = line.mid(15).trimmed();
+                }
+                if (buffer->size() < headerEnd + 4 + length) return;
+                requests << QJsonDocument::fromJson(buffer->mid(headerEnd + 4, length)).object();
+                betaHeaders << beta;
+                const auto body = QJsonDocument(responses.isEmpty() ? QJsonObject{} : responses.takeFirst()).toJson();
+                s->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                         + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+                s->disconnectFromHost();
+            });
+        });
+    }
+    QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort()); }
+};
+
+} // namespace
+
+class CoreTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void modelsDefaultIsOpus() {
+        const auto m = catalog();
+        QCOMPARE(m.defaultModel(), QStringLiteral("claude-opus-5-5"));
+        QVERIFY(m.find("claude-opus-5-5")->selectable);
+        QVERIFY(!m.find("claude-opus-4-8")->selectable);
+    }
+
+    void costUsesModelPrices() {
+        const auto m = catalog();
+        const auto usage = parse(R"({"input_tokens": 1000000, "output_tokens": 1000000})");
+        QCOMPARE(m.cost(usage, "claude-opus-5-5"), 24.0);
+        QCOMPARE(m.cost(usage, "claude-sonnet-5-5"), 12.0);
+        // An unknown model is priced at the most expensive known rates.
+        QVERIFY(m.cost(usage, "claude-mystery") >= 30.0);
+    }
+
+    void costSumsFallbackIterations() {
+        const auto m = catalog();
+        const auto usage = parse(R"({"input_tokens": 10, "output_tokens": 10, "iterations": [
+            {"model": "claude-opus-5-5", "input_tokens": 1000000, "output_tokens": 0},
+            {"model": "claude-opus-4-8", "input_tokens": 1000000, "output_tokens": 0}]})");
+        QCOMPARE(m.cost(usage, "claude-opus-4-8"), 9.0);
+        // Iterations of an unexpected shape never make a turn free.
+        const auto odd = parse(R"({"input_tokens": 1000000, "output_tokens": 0, "iterations": [{"type": "message"}]})");
+        QCOMPARE(m.cost(odd, "claude-opus-5-5"), 4.0);
+    }
+
+    void settingsMergeKidOverrides() {
+        const auto m = catalog();
+        Settings s;
+        QString error;
+        QVERIFY2(s.loadJson(parse(kSettings), m, &error), qPrintable(error));
+        QCOMPARE(s.workshopFor("jamie").model, QStringLiteral("claude-opus-5-5"));
+        QCOMPARE(s.workshopFor("jamie").effort, QStringLiteral("medium"));
+        QCOMPARE(s.workshopFor("sam").model, QStringLiteral("claude-sonnet-5-5"));
+        QCOMPARE(s.workshopFor("sam").dailyBudgetUsd, 2.0);
+        QCOMPARE(s.videosFor("jamie").size(), 1);
+        // A kid's model override keeps the machine-wide effort when the model has it.
+        auto root = parse(kSettings);
+        auto ws = root.value("workshop").toObject();
+        ws.insert("effort", "high");
+        root.insert("workshop", ws);
+        QVERIFY(s.loadJson(root, m, &error));
+        QCOMPARE(s.workshopFor("sam").effort, QStringLiteral("high"));
+        QCOMPARE(s.videosFor("sam").size(), 2);
+    }
+
+    void settingsRejectUnknownModel() {
+        const auto m = catalog();
+        Settings s;
+        QString error;
+        auto root = parse(kSettings);
+        root.insert("workshop", QJsonObject{{"model", "gpt-9"}});
+        QVERIFY(!s.loadJson(root, m, &error));
+        QVERIFY(error.contains("not an allowed model"));
+        // A fallback-only model can't be picked either.
+        root.insert("workshop", QJsonObject{{"model", "claude-opus-4-8"}});
+        QVERIFY(!s.loadJson(root, m, &error));
+    }
+
+    void settingsRejectBadKid() {
+        const auto m = catalog();
+        Settings s;
+        QString error;
+        QVERIFY(!s.loadJson(parse(R"({"kids": [{"user": "Bad Name", "age": 7}]})"), m, &error));
+        QVERIFY(!s.loadJson(parse(R"({"kids": [{"user": "jamie", "age": 7}, {"user": "jamie", "age": 9}]})"), m, &error));
+        QVERIFY(!s.loadJson(parse(R"({"kids": [{"user": "sam", "age": 9, "workshop": {"effort": "turbo"}}]})"), m, &error));
+        QVERIFY(error.contains("sam"));
+    }
+
+    void hoursWindow() {
+        WorkshopSettings ws;
+        ws.start = QTime(15, 0);
+        ws.end = QTime(19, 0);
+        QVERIFY(ws.withinHours(QTime(16, 0)));
+        QVERIFY(!ws.withinHours(QTime(19, 0)));
+        QVERIFY(!ws.withinHours(QTime(8, 0)));
+        ws.start = QTime(21, 0);
+        ws.end = QTime(1, 0);
+        QVERIFY(ws.withinHours(QTime(23, 0)));
+        QVERIFY(ws.withinHours(QTime(0, 30)));
+        QVERIFY(!ws.withinHours(QTime(12, 0)));
+        ws.start = ws.end = QTime(0, 0);
+        QVERIFY(ws.withinHours(QTime(23, 59, 30)));
+    }
+
+    void ledgerPersistsAndRollsOver() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("ledger.json");
+        const QDate today(2026, 11, 27);
+        {
+            Ledger l(path);
+            l.add("jamie", 0.25, today);
+            l.add("jamie", 0.25, today);
+        }
+        Ledger reloaded(path);
+        QCOMPARE(reloaded.spentToday("jamie", today), 0.5);
+        QCOMPARE(reloaded.spentToday("sam", today), 0.0);
+        QCOMPARE(reloaded.spentToday("jamie", today.addDays(1)), 0.0);
+    }
+
+    void identityOnlyResolvesKids() {
+        const auto m = catalog();
+        Settings s;
+        s.loadJson(parse(kSettings), m);
+        auto lookup = [](uid_t uid) { return uid == 1001 ? QStringLiteral("jamie") : QStringLiteral("dad"); };
+        QCOMPARE(Identity::resolveKid(1001, s, lookup), QStringLiteral("jamie"));
+        QCOMPARE(Identity::resolveKid(1002, s, lookup), QString());
+        QCOMPARE(Identity::resolveKid(0, s, [](uid_t) { return QStringLiteral("jamie"); }), QString());
+        QCOMPARE(Identity::resolveKid(-1, s, lookup), QString());
+        QCOMPARE(Identity::resolveKid(1002, s, lookup, 1002, "sam"), QStringLiteral("sam"));
+    }
+
+    void requestShape() {
+        const auto m = catalog();
+        Settings s;
+        s.loadJson(parse(kSettings), m);
+        WorkshopSession w("Jamie", 7);
+        QVERIFY(w.addKidText("make a cat game", nullptr));
+        const auto ws = s.workshopFor("jamie");
+        const auto body = w.buildRequest(ws, *m.find(ws.model));
+        QCOMPARE(body.value("model").toString(), QStringLiteral("claude-opus-5-5"));
+        QCOMPARE(body.value("output_config").toObject().value("effort").toString(), QStringLiteral("medium"));
+        QCOMPARE(body.value("fallbacks").toString(), QStringLiteral("default"));
+        QVERIFY(!body.contains("thinking")); // Opus 5.5: omitted means adaptive
+        QCOMPARE(w.betas(ws, *m.find(ws.model)), QStringList{"server-side-fallback-2026-07-01"});
+        const auto system = body.value("system").toArray().first().toObject().value("text").toString();
+        QVERIFY(system.contains("Jamie"));
+        QVERIFY(system.contains("You are an AI"));
+        QVERIFY(system.contains("three short sentences")); // age 7 reading level
+        for (const auto &t : body.value("tools").toArray()) QVERIFY(t.toObject().value("strict").toBool());
+
+        auto noFallback = ws;
+        noFallback.refusalFallback = false;
+        QVERIFY(!w.buildRequest(noFallback, *m.find(ws.model)).contains("fallbacks"));
+    }
+
+    void toolResultsMustMatchIssuedCalls() {
+        WorkshopSession w("Sam", 9);
+        QVERIFY(w.addKidText("make a maze", nullptr));
+        const auto r = w.applyResponse(parse(R"({"stop_reason": "tool_use", "content": [
+            {"type": "text", "text": "Building!"},
+            {"type": "tool_use", "id": "t1", "name": "write_file", "input": {"path": "index.html", "content": "<p>hi</p>"}},
+            {"type": "tool_use", "id": "t2", "name": "show_preview", "input": {"path": "index.html"}}]})"));
+        QCOMPARE(r.outcome, WorkshopSession::Outcome::ToolCalls);
+        QCOMPARE(r.toolCalls.size(), 2);
+        QString error;
+        QVERIFY(!w.addKidText("hello?", &error));
+        QVERIFY(!w.addToolResults(QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "ok"}}}, &error));
+        QVERIFY(!w.addToolResults(QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "ok"}},
+                                             QJsonObject{{"tool_use_id", "evil"}, {"content", "ok"}}}, &error));
+        QVERIFY(w.addToolResults(QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "ok"}},
+                                            QJsonObject{{"tool_use_id", "t2"}, {"content", "shown"}}}, &error));
+        QCOMPARE(w.messages().size(), 3);
+        QCOMPARE(w.messages().last().toObject().value("content").toArray().size(), 2);
+    }
+
+    void flagToolIsAnsweredByDaemon() {
+        WorkshopSession w("Jamie", 7);
+        QVERIFY(w.addKidText("someone at school is mean to me", nullptr));
+        const auto r = w.applyResponse(parse(R"({"stop_reason": "tool_use", "content": [
+            {"type": "text", "text": "Sorry to hear that. Please tell a grown-up you trust."},
+            {"type": "tool_use", "id": "f1", "name": "flag_for_grown_up", "input": {"reason": "says a classmate is mean to her"}}]})"));
+        QCOMPARE(r.outcome, WorkshopSession::Outcome::Continue);
+        QCOMPARE(r.flagReason, QStringLiteral("says a classmate is mean to her"));
+        QVERIFY(!w.awaitingToolResults());
+        const auto last = w.messages().last().toObject();
+        QCOMPARE(last.value("role").toString(), QStringLiteral("user"));
+        QCOMPARE(last.value("content").toArray().first().toObject().value("tool_use_id").toString(), QStringLiteral("f1"));
+    }
+
+    void refusalStartsOver() {
+        WorkshopSession w("Sam", 9);
+        QVERIFY(w.addKidText("something not ok", nullptr));
+        const auto r = w.applyResponse(parse(R"({"stop_reason": "refusal", "content": []})"));
+        QCOMPARE(r.outcome, WorkshopSession::Outcome::Refused);
+        QVERIFY(w.messages().isEmpty());
+        QVERIFY(w.addKidText("a space game then", nullptr));
+    }
+
+    void cutOffToolCallGetsErrorResult() {
+        WorkshopSession w("Sam", 9);
+        QVERIFY(w.addKidText("a huge game", nullptr));
+        const auto r = w.applyResponse(parse(R"({"stop_reason": "max_tokens", "content": [
+            {"type": "tool_use", "id": "t1", "name": "write_file", "input": {"path": "index.html"}}]})"));
+        QCOMPARE(r.outcome, WorkshopSession::Outcome::Continue);
+        const auto result = w.messages().last().toObject().value("content").toArray().first().toObject();
+        QVERIFY(result.value("is_error").toBool());
+    }
+
+    void daemonEndToEnd() {
+        QTemporaryDir dir;
+        QFile settings(dir.filePath("settings.json"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        settings.write(kSettings);
+        settings.close();
+
+        FakeApi api;
+        api.responses << parse(R"({"model": "claude-opus-5-5", "stop_reason": "tool_use",
+            "usage": {"input_tokens": 1000, "output_tokens": 500},
+            "content": [{"type": "text", "text": "Here is your cat game!"},
+                        {"type": "tool_use", "id": "t1", "name": "write_file", "input": {"path": "index.html", "content": "<canvas></canvas>"}}]})")
+                      << parse(R"({"model": "claude-opus-5-5", "stop_reason": "end_turn",
+            "usage": {"input_tokens": 1200, "output_tokens": 50},
+            "content": [{"type": "text", "text": "Done! Want the cat to jump?"}]})");
+
+        ServerConfig config;
+        config.settingsPath = settings.fileName();
+        config.modelsPath = QStringLiteral(SOURCE_ROOT "/data/models.json");
+        config.socketPath = dir.filePath("kidsd.sock");
+        config.stateDir = dir.filePath("state");
+        config.apiKey = "test-key";
+        config.apiBase = api.url();
+        config.devUid = getuid();
+        config.devKid = "jamie";
+        Server server(config);
+        QString error;
+        QVERIFY2(server.start(&error), qPrintable(error));
+
+        QLocalSocket client;
+        client.connectToServer(config.socketPath);
+        QVERIFY(client.waitForConnected(2000));
+        auto call = [&](const QJsonObject &request) -> QJsonObject {
+            client.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+            if (!QTest::qWaitFor([&] { return client.canReadLine(); }, 5000)) return {{"timeout", true}};
+            return QJsonDocument::fromJson(client.readLine()).object();
+        };
+
+        const auto hello = call({{"op", "hello"}});
+        QCOMPARE(hello.value("kid").toString(), QStringLiteral("jamie"));
+        QVERIFY(hello.value("workshop").toObject().value("available").toBool());
+
+        QCOMPARE(call({{"op", "tv.shelf"}}).value("videos").toArray().size(), 1);
+
+        const auto first = call({{"op", "workshop.say"}, {"project", "cat-game"}, {"text", "make a cat game"}});
+        QCOMPARE(first.value("outcome").toString(), QStringLiteral("tool_calls"));
+        QCOMPARE(first.value("tool_calls").toArray().first().toObject().value("name").toString(), QStringLiteral("write_file"));
+
+        const auto second = call({{"op", "workshop.tool_results"}, {"project", "cat-game"},
+                                  {"results", QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "saved"}}}}});
+        QCOMPARE(second.value("outcome").toString(), QStringLiteral("reply"));
+        QCOMPARE(second.value("text").toString(), QStringLiteral("Done! Want the cat to jump?"));
+
+        // The daemon, not the client, chose the model and the system prompt.
+        QCOMPARE(api.requests.size(), 2);
+        QCOMPARE(api.requests[0].value("model").toString(), QStringLiteral("claude-opus-5-5"));
+        QCOMPARE(api.betaHeaders[0], QByteArray("server-side-fallback-2026-07-01"));
+        QCOMPARE(api.requests[1].value("messages").toArray().size(), 3);
+
+        // 1000*4 + 500*20 + 1200*4 + 50*20 = 19800 millionths of a dollar.
+        QCOMPARE(qRound(second.value("spent_today_usd").toDouble() * 1e6), 19800);
+
+        // Transcripts are kept for the parent.
+        QFile log(config.stateDir + "/transcripts/jamie/" + QDate::currentDate().toString(Qt::ISODate) + ".jsonl");
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        QCOMPARE(log.readAll().count('\n'), 3);
+    }
+
+    void daemonStopsAtBudget() {
+        QTemporaryDir dir;
+        auto root = parse(kSettings);
+        root.insert("workshop", QJsonObject{{"enabled", true}, {"daily_budget_usd", 0}});
+        QFile settings(dir.filePath("settings.json"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        settings.write(QJsonDocument(root).toJson());
+        settings.close();
+
+        FakeApi api;
+        ServerConfig config;
+        config.settingsPath = settings.fileName();
+        config.modelsPath = QStringLiteral(SOURCE_ROOT "/data/models.json");
+        config.socketPath = dir.filePath("kidsd.sock");
+        config.stateDir = dir.filePath("state");
+        config.apiKey = "test-key";
+        config.apiBase = api.url();
+        config.devUid = getuid();
+        config.devKid = "jamie";
+        Server server(config);
+        QVERIFY(server.start(nullptr));
+
+        QLocalSocket client;
+        client.connectToServer(config.socketPath);
+        QVERIFY(client.waitForConnected(2000));
+        client.write("{\"op\":\"workshop.say\",\"project\":\"x\",\"text\":\"hi\"}\n");
+        QTRY_VERIFY_WITH_TIMEOUT(client.canReadLine(), 5000);
+        const auto reply = QJsonDocument::fromJson(client.readLine()).object();
+        QCOMPARE(reply.value("error").toString(), QStringLiteral("over_budget"));
+        QVERIFY(api.requests.isEmpty());
+    }
+};
+
+QTEST_GUILESS_MAIN(CoreTests)
+#include "tst_core.moc"

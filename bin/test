@@ -1,0 +1,8 @@
+#!/bin/sh
+# Build, then run every test offscreen. No real API calls.
+set -eu
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+"$ROOT/bin/build" >/dev/null
+export QT_QPA_PLATFORM=offscreen
+"$ROOT/build/tests/core/tst_core" "$@"
+"$ROOT/build/tests/guard/tst_guard" "$@"

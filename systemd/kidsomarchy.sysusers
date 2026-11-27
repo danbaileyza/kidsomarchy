@@ -1,0 +1,2 @@
+# /usr/lib/sysusers.d/kidsomarchy.conf
+u kidsd - "Kids Omarchy daemon" /var/lib/kidsomarchy

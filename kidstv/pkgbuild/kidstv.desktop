@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Kids TV
+Comment=Videos a grown-up picked for you
+Exec=kidstv
+Icon=kidstv
+Terminal=false
+Categories=AudioVideo;Video;Education;

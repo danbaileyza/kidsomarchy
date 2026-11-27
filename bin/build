@@ -1,0 +1,8 @@
+#!/bin/sh
+# Build every component into build/.
+set -eu
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+mkdir -p "$ROOT/build"
+cd "$ROOT/build"
+qmake6 "$ROOT/kidsomarchy.pro"
+make -j"$(nproc)"

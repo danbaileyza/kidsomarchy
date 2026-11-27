@@ -1,0 +1,82 @@
+#include "backend.h"
+
+#include "guard.h"
+
+#include <QFile>
+#include <QImage>
+#include <QQuickWindow>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSet>
+
+Backend::Backend(QString socketPath, Guard *guard, QObject *parent)
+    : QObject(parent), m_socketPath(std::move(socketPath)), m_guard(guard) {
+    connect(&m_socket, &QLocalSocket::connected, this, [this] {
+        request({{"op", "hello"}});
+        request({{"op", "tv.shelf"}});
+    });
+    connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] {
+        if (m_status == "not_a_kid") return;
+        m_status = "no_daemon";
+        emit changed();
+    });
+    connect(&m_socket, &QLocalSocket::readyRead, this, [this] {
+        while (m_socket.canReadLine()) onLine(QJsonDocument::fromJson(m_socket.readLine()).object());
+    });
+    refresh();
+}
+
+void Backend::refresh() {
+    m_socket.abort();
+    m_status = "loading";
+    emit changed();
+    m_socket.connectToServer(m_socketPath);
+}
+
+void Backend::request(const QJsonObject &message) {
+    m_socket.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void Backend::onLine(const QJsonObject &reply) {
+    if (!reply.value("ok").toBool()) {
+        m_status = reply.value("error").toString() == "not_a_kid" ? "not_a_kid" : "error";
+        emit changed();
+        return;
+    }
+    if (reply.contains("kid")) {
+        m_kidName = reply.value("name").toString();
+    } else if (reply.contains("videos")) {
+        m_videos.clear();
+        QSet<QString> ids;
+        for (const auto &value : reply.value("videos").toArray()) {
+            const auto v = value.toObject();
+            ids.insert(v.value("id").toString());
+            m_videos << QVariantMap{{"id", v.value("id").toString()}, {"title", v.value("title").toString()}};
+        }
+        m_guard->setApproved(ids);
+        m_status = "ready";
+    }
+    emit changed();
+}
+
+bool Backend::saveWindow(QObject *window, const QString &path) const {
+    auto *quick = qobject_cast<QQuickWindow *>(window);
+    return quick && quick->grabWindow().save(path);
+}
+
+QString Backend::pageOrigin() const {
+    return QString::fromLatin1(Guard::pageOrigin);
+}
+
+QString Backend::playerHtml(const QString &videoId) const {
+    static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9_-]{11}$"));
+    bool approved = false;
+    for (const auto &v : m_videos)
+        if (v.toMap().value("id").toString() == videoId) approved = true;
+    if (!approved || !idPattern.match(videoId).hasMatch()) return {};
+    QFile file(QStringLiteral(":/player.html"));
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QString::fromUtf8(file.readAll()).replace("{{VIDEO}}", videoId);
+}

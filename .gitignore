@@ -1,0 +1,8 @@
+build/
+dev-state/
+*.o
+*.a
+Makefile
+.qmake.stash
+moc_*
+qrc_*

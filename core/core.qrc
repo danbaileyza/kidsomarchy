@@ -1,0 +1,5 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="workshop-system-prompt.md">../data/workshop-system-prompt.md</file>
+    </qresource>
+</RCC>

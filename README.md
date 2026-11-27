@@ -1,0 +1,52 @@
+# Kids Omarchy
+
+Omarchy for kids: control without stopping curiosity. Kids get videos a grown-up
+picked, with no recommendation feed, a Workshop where an AI builds games and
+toys *with* them, and Quests that teach them the computer and then coding.
+
+Built on upstream Omarchy's kids work (child accounts, parent password, screen
+time) rather than replacing it. The review of existing projects and the
+reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+## Status
+
+| Piece | State |
+| --- | --- |
+| `kidsd`, the service kids' apps talk to | Works in development; tested against a fake API |
+| `kidsctl`, parent settings | `models`, `show` and `set workshop.*` work |
+| Kids TV | Plays approved videos with the guard on, tested on this machine |
+| Workshop app | Not started; the service side is done but has never made a real API call |
+| Quests | Not started |
+| Packaging, install | Not started; nothing has been installed |
+| youtube.com blocked in the browser | Not started; required |
+| Adding kids and videos | Edit the settings JSON by hand for now; no playlists, channels or "ask for a video" queue yet |
+| Transcripts and flags for parents | Written to `/var/lib/kidsomarchy/transcripts/`; no viewer yet |
+
+## Build and test
+
+Needs Omarchy's Qt toolchain plus `qt6-webengine`.
+
+```sh
+bin/build
+bin/test
+```
+
+## Parent settings
+
+```sh
+kidsctl models                                   # models you can choose
+kidsctl show                                     # each kid's settings
+kidsctl set workshop.model claude-opus-5-5       # every kid (the default)
+kidsctl set workshop.model claude-sonnet-5-5 --kid sam
+kidsctl set workshop.daily_budget_usd 1.00 --kid jamie
+kidsctl set workshop.hours 15:00-19:00
+kidsctl set workshop.effort high
+kidsctl set workshop.refusal_fallback false
+```
+
+Settings live in `/etc/kidsomarchy/settings.json`
+([example](data/settings.example.json)); pass `--settings` to use another
+file.
+
+MIT licensed. Not affiliated with Omarchy, 37signals or Anthropic.
