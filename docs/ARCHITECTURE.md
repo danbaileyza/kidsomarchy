@@ -171,13 +171,22 @@ the shelf at the end all behave as designed. The app enforces:
 - When a video ends, the app replaces the page straight away and returns to
   the shelf, before the end screen can show suggestions.
 - The browsing profile is off the record: no cookies or history are kept.
+- A style sheet injected into the player frame (`kidstv/src/hide-overlays.js`)
+  hides everything YouTube draws over the video: its whole control layer
+  (title, channel icon, logo, play/pause symbol), the related-videos button
+  with its thumbnails, the recommendations panel, end-screen tiles and cards.
+  Captions stay.
 
-Seen in that check: for the first seconds of playback YouTube shows its title
-bar, channel icon and logo over the video. They can't be clicked, and they
-aren't suggestions. **Not yet checked:** a video whose creator added
-end-screen cards or info cards; the player draws those during playback, so
-the pause cover and end handler don't hide them. If they show, the fix is to
-cover or cut the last 20 seconds.
+**What the probe found (2026-11-27).** YouTube's current embedded player
+(`ytm-*` components) draws a related-videos button with stacked thumbnails of
+other videos during playback, even with `controls=0`, and keeps twelve
+recommendations ready in the page. The kids couldn't click them (the player
+takes no input), but they could see them. With the style sheet, the probe found
+none of these visible in any frame of a full run (play, jump ahead, pause,
+resume, end). `kidstv --dev --play ID --check-end DIR` repeats the check: it
+saves the window every two seconds and logs, per overlay, how many are visible.
+YouTube renames these elements now and then, so rerun it after YouTube changes
+and update the style sheet.
 
 Also seen: the guard blocks Google's anti-bot script
 (`www.google.com/js/th/...`) and playback still works. If YouTube starts asking
@@ -256,10 +265,9 @@ where it can be tested:
 Not fixed:
 
 - The embedded player fetches video details from `youtube.com` with XHR, so
-  the guard can't tell an approved video's request from another one. A
-  player that starts another video itself (end-screen cards, info cards)
-  would not be stopped by the guard; the pause cover and end handling are the
-  defence. Still to check with a video that has cards.
+  the guard can't tell an approved video's request from another one. The
+  defence against the player showing or starting other videos is the hidden
+  overlays, the input-less view, the pause cover and the end handling.
 - Open projects keep a kid's name and age from when they started, until reset.
 
 ## Running it in development

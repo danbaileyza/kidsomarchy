@@ -62,6 +62,7 @@ ApplicationWindow {
     // every two seconds until a while after the video ends. This is how the
     // end-of-video and pause behaviour is checked by eye.
     property int checkStep: 0
+    readonly property string overlayProbe: "(function(){function vis(e){var s=getComputedStyle(e);var r=e.getBoundingClientRect();return s.display!='none'&&s.visibility!='hidden'&&parseFloat(s.opacity)>0&&r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth;}var out={};['ytmCustomControlHost','ytFullscreenVideoRecommendationsHost','ytFullscreenVideoRecommendationsRecommendation','ytmFullscreenRelatedVideosEntryPointViewModelHost','ytmSlimMetadataButtonRendererHost','ytp-chrome-top','ytp-ce-element','ytp-pause-overlay','ytp-endscreen-content'].forEach(function(c){var all=document.getElementsByClassName(c);if(!all.length)return;var v=0;for(var k=0;k<all.length;k++)if(vis(all[k]))v++;out[c]=v+'/'+all.length;});return JSON.stringify(out);})()"
     Timer {
         interval: 2000
         repeat: true
@@ -70,6 +71,12 @@ ApplicationWindow {
             checkStep++
             const name = checkEndDir + "/" + String(checkStep).padStart(2, "0") + "-" + (playing === "" ? "shelf" : playerState) + ".png"
             backend.saveWindow(window, name)
+            // Count YouTube's own overlays inside the player frame (end-screen
+            // tiles, cards, title bar, pause overlay) and how many are visible.
+            console.info("KTV frames " + web.mainFrame.children.length)
+            const frames = web.mainFrame.children
+            for (let i = 0; i < frames.length; i++)
+                frames[i].runJavaScript(window.overlayProbe, r => console.info("KTV overlays " + checkStep + " " + r))
             if (playing !== "" && checkStep === 4) web.runJavaScript("player.seekTo(player.getDuration() - 25, true)")
             if (playing !== "" && checkStep === 6) web.runJavaScript("ktvPause()")
             if (playing !== "" && checkStep === 8) web.runJavaScript("ktvPlay()")
@@ -179,6 +186,17 @@ ApplicationWindow {
             settings.javascriptCanOpenWindows: false
             settings.localContentCanAccessRemoteUrls: false
             onContextMenuRequested: (request) => request.accepted = true
+            Component.onCompleted: {
+                // Runs inside YouTube's player frame, in an isolated world,
+                // and hides the player's own suggestions and overlays.
+                const script = WebEngine.script()
+                script.name = "kidstv-hide-overlays"
+                script.sourceUrl = "qrc:/hide-overlays.js"
+                script.injectionPoint = WebEngineScript.DocumentCreation
+                script.worldId = WebEngineScript.ApplicationWorld
+                script.runsOnSubFrames = true
+                web.userScripts.insert(script)
+            }
             onJavaScriptConsoleMessage: (level, message) => {
                 if (debugLog) console.info(message)
                 if (!message.startsWith("KTV ") || playing === "") return
