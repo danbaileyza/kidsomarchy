@@ -18,23 +18,37 @@ struct WorkshopSettings;
 // only ever appended to, never edited.
 class WorkshopSession {
 public:
-    enum class Outcome { Reply, ToolCalls, Continue, Refused, Error };
+    enum class Outcome { Reply, ToolCalls, Continue, Refused, ContextFull, Error };
 
     struct Result {
         Outcome outcome = Outcome::Error;
         QString text;          // what to show or read to the kid
         QJsonArray toolCalls;  // {id, name, input} for the Workshop app to run
-        QString flagReason;    // set when the model asked to tell a grown-up
+        QStringList flagReasons; // each time the model asked to tell a grown-up
         QString error;
     };
 
     WorkshopSession(QString kidName, int age);
 
     static constexpr int maxKidText = 2000;
-    static constexpr int maxToolResultChars = 400000;
+    static constexpr int maxToolResultChars = 100000;
     static QStringList clientToolNames();
 
     bool awaitingToolResults() const { return !m_pendingClient.isEmpty(); }
+
+    // Everything a kid action can change, so a failed action can be undone
+    // and the project stays usable (and its tool calls retryable).
+    struct State {
+        QJsonArray messages;
+        QSet<QString> pendingClient;
+        QJsonArray daemonResults;
+    };
+    State state() const { return {m_messages, m_pendingClient, m_daemonResults}; }
+    void restore(const State &s) {
+        m_messages = s.messages;
+        m_pendingClient = s.pendingClient;
+        m_daemonResults = s.daemonResults;
+    }
 
     // A new message from the kid. Refused while tool calls are outstanding,
     // because the API needs their results before the next user text.

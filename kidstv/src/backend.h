@@ -26,6 +26,8 @@ public:
     // The player page for an approved video, or empty if it isn't approved.
     Q_INVOKABLE QString playerHtml(const QString &videoId) const;
     Q_INVOKABLE QString pageOrigin() const;
+    // An empty black page, used to drop the player instantly.
+    Q_INVOKABLE QString blankHtml() const;
     // Development checks only: save what the window shows (not the screen).
     Q_INVOKABLE bool saveWindow(QObject *window, const QString &path) const;
 

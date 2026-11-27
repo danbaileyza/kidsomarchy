@@ -38,6 +38,7 @@ class Server : public QObject {
     Q_OBJECT
 public:
     explicit Server(ServerConfig config, QObject *parent = nullptr);
+    ~Server() override;
     bool start(QString *error);
 
 private:
@@ -50,7 +51,16 @@ private:
     QJsonObject hello(const QString &kid) const;
     QJsonObject shelf(const QString &kid) const;
     void workshopTurn(const QString &kid, const QJsonObject &request, Respond respond);
-    void runWorkshop(const QString &kid, const QString &key, int round, Respond respond);
+    // One kid action: the conversation as it was before it (to undo on
+    // failure), and the text and flags gathered across its API calls.
+    struct Turn {
+        QString kid, key, project;
+        WorkshopSession::State before;
+        QStringList texts;
+        int round = 0;
+    };
+    void runWorkshop(Turn turn, Respond respond);
+    std::shared_ptr<WorkshopSession> sessionFor(const QString &kid, const QString &key);
     QString workshopBlocked(const QString &kid) const;
 
     void transcript(const QString &kid, const QString &project, const QString &role, const QString &text,
@@ -64,5 +74,7 @@ private:
     QFileSystemWatcher m_watcher;
     std::unique_ptr<AnthropicClient> m_client;
     QHash<QString, std::shared_ptr<WorkshopSession>> m_sessions; // "<kid>/<project>"
+    QHash<QString, qint64> m_lastUsed;                           // same keys
+    QHash<qint64, int> m_connections;                            // open sockets per uid
     QSet<QString> m_busy; // kids with a Workshop request in flight
 };

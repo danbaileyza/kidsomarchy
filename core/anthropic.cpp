@@ -23,9 +23,14 @@ void AnthropicClient::createMessage(const QJsonObject &body, const QStringList &
         Reply r;
         r.status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto bytes = reply->readAll();
-        r.body = QJsonDocument::fromJson(bytes).object();
-        if (reply->error() != QNetworkReply::NoError && r.status == 0) {
+        QJsonParseError parse;
+        const auto doc = QJsonDocument::fromJson(bytes, &parse);
+        r.body = doc.object();
+        if (r.status == 0 || (r.status >= 200 && r.status < 300 && reply->error() != QNetworkReply::NoError)) {
+            // No response at all, or a 2xx cut off partway (a reset mid-body).
             r.error = reply->errorString();
+        } else if (r.status >= 200 && r.status < 300 && (parse.error != QJsonParseError::NoError || !doc.isObject())) {
+            r.error = QStringLiteral("HTTP %1 with a body that isn't a JSON object").arg(r.status);
         } else if (r.status < 200 || r.status >= 300) {
             const auto message = r.body.value("error").toObject().value("message").toString();
             r.error = QStringLiteral("HTTP %1: %2").arg(r.status).arg(message.isEmpty() ? QString::fromUtf8(bytes.left(200)) : message);

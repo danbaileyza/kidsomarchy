@@ -153,9 +153,15 @@ app's window while it ran (`kidstv --dev --play ID --check-end DIR`):
 playback, our pause cover, the last seconds of a video, and the jump back to
 the shelf at the end all behave as designed. The app enforces:
 
-- The page is ours, loaded from memory with a fixed `https://kidstv.local/`
-  origin. The only frame allowed in it is
-  `www.youtube-nocookie.com/embed/<id>` for an approved id.
+- The page is ours, loaded from memory with a fixed `https://kidstv.invalid/`
+  origin (a name that can never resolve). The main frame accepts that
+  in-memory page only right after the app asks to load one; nothing else can
+  replace it. The only frame allowed in it is
+  `www.youtube-nocookie.com/embed/<id>` for an approved id, with no port,
+  login details or playlist parameters.
+- Other requests are limited to what a player fetches (scripts, styles,
+  images, fonts, media, XHR) from YouTube's player hosts. Workers, plug-ins,
+  `<object>`, navigation preloads and unknown request types are refused.
 - No navigation anywhere else: youtube.com, channels and links are blocked
   at the request level (`kidstv/src/guard.cpp`), and new windows are refused.
 - YouTube's controls are off and the web view takes no input. The app draws
@@ -218,6 +224,43 @@ needs a kid account. Repo A checked the same arrangement in a VM.
 and browsers a kid could install without root (Flatpak `--user`, an AppImage).
 Blocking those needs something below the browser, such as per-account DNS or
 firewall rules; that's later work.
+
+## Independent review (2026-11-27)
+
+Gemini 4 Neon (via `agy`, read-only, on commit `041e8db`) reviewed `core/`,
+`kidsd/`, the Kids TV guard and the systemd unit. Fixed, each with a test
+where it can be tested:
+
+- Tool results with nothing pending were accepted and sent a malformed,
+  unbilled request (a kid's process could repeat it endlessly). Now refused.
+- The conversation-size cap is checked for tool results too, and tool results
+  are capped at 100K characters per call and summarised in the transcript.
+- A failed API call, a blocked follow-up call, or a full context window now
+  puts the conversation back exactly as it was, so the kid (or app) can retry.
+- Every API call in a kid action re-checks the switch, hours, budget and that
+  the kid still exists, not only the first.
+- Text and grown-up flags from every API call in a kid action reach the kid
+  and the transcript; flags in cut-off replies and repeated flags are kept.
+- `model_context_window_exceeded` asks for a fresh chat instead of failing.
+- At most 20 projects per kid in memory and 8 connections per account;
+  over-long requests drop the connection.
+- Validation patterns no longer accept a trailing newline.
+- An HTTP 200 cut off mid-body, or with a non-JSON body, is an error.
+- The ledger warns if it can't be read or saved, and a clock stepping back a
+  day doesn't reset spending. Negative prices are refused.
+- The systemd unit adds `UMask=0077`, a system-call filter, memory and task
+  limits, and the usual process, clock, kernel-log and IPC protections
+  (`systemd-analyze security`: 1.3, "OK").
+- The Kids TV guard changes listed above.
+
+Not fixed:
+
+- The embedded player fetches video details from `youtube.com` with XHR, so
+  the guard can't tell an approved video's request from another one. A
+  player that starts another video itself (end-screen cards, info cards)
+  would not be stopped by the guard; the pause cover and end handling are the
+  defence. Still to check with a video that has cards.
+- Open projects keep a kid's name and age from when they started, until reset.
 
 ## Running it in development
 

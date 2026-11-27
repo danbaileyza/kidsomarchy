@@ -36,6 +36,10 @@ bool ModelCatalog::loadJson(const QJsonObject &root, QString *error) {
         for (const auto &e : o.value("efforts").toArray()) m.efforts << e.toString();
         m.defaultEffort = o.value("default_effort").toString();
         m.fallbacks = o.value("fallbacks").toBool(false);
+        if (m.input < 0 || m.output < 0 || m.cacheRead < 0 || m.cacheWrite < 0) {
+            if (error) *error = QStringLiteral("model '%1' has a negative price").arg(m.id);
+            return false;
+        }
         m_models.insert(m.id, m);
         m_order << m.id;
     }

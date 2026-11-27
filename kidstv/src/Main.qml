@@ -37,7 +37,7 @@ ApplicationWindow {
     function backToShelf(message) {
         // Replace the player page at once, so nothing YouTube shows after a
         // video ends (suggestions, the end screen) ever reaches the screen.
-        web.loadHtml("<html><body style='background:#000'></body></html>", backend.pageOrigin())
+        web.loadHtml(backend.blankHtml(), backend.pageOrigin())
         playing = ""
         notice = message || ""
         grid.forceActiveFocus()

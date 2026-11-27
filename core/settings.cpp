@@ -84,7 +84,7 @@ bool Settings::load(const QString &path, const ModelCatalog &models, QString *er
 bool Settings::loadJson(const QJsonObject &root, const ModelCatalog &models, QString *error) {
     QList<Kid> kids;
     // Unix user names: lowercase start, then lowercase, digits, _ or -.
-    static const QRegularExpression userPattern(QStringLiteral("^[a-z_][a-z0-9_-]{0,31}$"));
+    static const QRegularExpression userPattern(QStringLiteral("\\A[a-z_][a-z0-9_-]{0,31}\\z"));
     for (const auto &value : root.value("kids").toArray()) {
         const auto o = value.toObject();
         Kid k;
@@ -115,7 +115,7 @@ bool Settings::loadJson(const QJsonObject &root, const ModelCatalog &models, QSt
     }
 
     QList<Video> videos;
-    static const QRegularExpression videoPattern(QStringLiteral("^[A-Za-z0-9_-]{11}$"));
+    static const QRegularExpression videoPattern(QStringLiteral("\\A[A-Za-z0-9_-]{11}\\z"));
     for (const auto &value : root.value("tv").toObject().value("videos").toArray()) {
         const auto o = value.toObject();
         Video v;

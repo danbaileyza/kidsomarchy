@@ -71,12 +71,19 @@ QString Backend::pageOrigin() const {
 }
 
 QString Backend::playerHtml(const QString &videoId) const {
-    static const QRegularExpression idPattern(QStringLiteral("^[A-Za-z0-9_-]{11}$"));
+    static const QRegularExpression idPattern(QStringLiteral("\\A[A-Za-z0-9_-]{11}\\z"));
     bool approved = false;
     for (const auto &v : m_videos)
         if (v.toMap().value("id").toString() == videoId) approved = true;
     if (!approved || !idPattern.match(videoId).hasMatch()) return {};
     QFile file(QStringLiteral(":/player.html"));
     if (!file.open(QIODevice::ReadOnly)) return {};
-    return QString::fromUtf8(file.readAll()).replace("{{VIDEO}}", videoId);
+    m_guard->armPageLoad();
+    return QString::fromUtf8(file.readAll()).replace("{{VIDEO}}", videoId)
+        .replace("{{ORIGIN}}", pageOrigin().chopped(1));
+}
+
+QString Backend::blankHtml() const {
+    m_guard->armPageLoad();
+    return QStringLiteral("<html><body style='background:#000'></body></html>");
 }

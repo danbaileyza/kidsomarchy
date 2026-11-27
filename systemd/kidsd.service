@@ -20,6 +20,9 @@ StateDirectoryMode=0750
 # Workshop says it isn't set up. Verify on the first real install.
 ImportCredential=kidsomarchy.anthropic-key
 
+# Ledger and transcripts are created private to the service.
+UMask=0077
+
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
@@ -34,6 +37,23 @@ LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+PrivateIPC=yes
+# Hides other accounts' processes. Kids are identified by SO_PEERCRED and
+# getpwuid, which don't need /proc. Not PrivateUsers=: it would turn callers'
+# uids into "nobody".
+ProtectProc=invisible
+ProcSubset=pid
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+MemoryMax=512M
+TasksMax=64
 Restart=on-failure
 
 [Install]

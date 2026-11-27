@@ -96,6 +96,10 @@ bool WorkshopSession::addKidText(const QString &text, QString *error) {
 }
 
 bool WorkshopSession::addToolResults(const QJsonArray &results, QString *error) {
+    if (!awaitingToolResults()) {
+        if (error) *error = "no tool calls are waiting for results";
+        return false;
+    }
     QSet<QString> seen;
     qsizetype chars = 0;
     QJsonArray content = m_daemonResults;
@@ -165,6 +169,12 @@ WorkshopSession::Result WorkshopSession::applyResponse(const QJsonObject &respon
         result.text = QStringLiteral("I can't help with that one. Let's build something else!");
         return result;
     }
+    if (stop == "model_context_window_exceeded") {
+        // Nothing is appended; the daemon puts the conversation back as it
+        // was and asks the kid to start a fresh chat.
+        result.outcome = Outcome::ContextFull;
+        return result;
+    }
     if (stop != "end_turn" && stop != "tool_use" && stop != "max_tokens" && stop != "stop_sequence") {
         result.error = QStringLiteral("unexpected stop_reason '%1'").arg(stop);
         return result;
@@ -183,15 +193,20 @@ WorkshopSession::Result WorkshopSession::applyResponse(const QJsonObject &respon
         } else if (type == "tool_use") {
             const auto id = block.value("id").toString();
             const auto name = block.value("name").toString();
-            if (stop == "max_tokens") {
+            const auto flagReason = name == kFlagTool ? block.value("input").toObject().value("reason").toString().trimmed() : QString();
+            if (!flagReason.isEmpty()) {
+                // Recorded even from a cut-off reply: a flag must never be lost.
+                result.flagReasons << flagReason;
+                m_daemonResults.append(QJsonObject{{"type", "tool_result"}, {"tool_use_id", id},
+                                                   {"content", "Noted. A grown-up will see this."}});
+            } else if (stop == "max_tokens") {
                 // A tool call in a cut-off reply may be incomplete, so answer
                 // it with an error and let the model try again, smaller.
                 m_daemonResults.append(QJsonObject{{"type", "tool_result"}, {"tool_use_id", id}, {"is_error", true},
                                                    {"content", "Your reply was cut off before this call finished. Try again with a smaller file."}});
             } else if (name == kFlagTool) {
-                result.flagReason = block.value("input").toObject().value("reason").toString();
-                m_daemonResults.append(QJsonObject{{"type", "tool_result"}, {"tool_use_id", id},
-                                                   {"content", "Noted. A grown-up will see this."}});
+                m_daemonResults.append(QJsonObject{{"type", "tool_result"}, {"tool_use_id", id}, {"is_error", true},
+                                                   {"content", "Give a short reason."}});
             } else if (clientToolNames().contains(name)) {
                 m_pendingClient.insert(id);
                 result.toolCalls.append(QJsonObject{{"id", id}, {"name", name}, {"input", block.value("input")}});

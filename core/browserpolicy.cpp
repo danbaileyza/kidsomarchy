@@ -24,7 +24,7 @@ bool fail(QString *error, const QString &message) {
 bool BrowserSettings::validHost(const QString &host) {
     // A bare host name like "pbskids.org". Chromium's filter treats it as
     // that host and its subdomains. No schemes, paths, ports or wildcards.
-    static const QRegularExpression pattern(QStringLiteral("^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"));
+    static const QRegularExpression pattern(QStringLiteral("\\A(?=.{1,253}\\z)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}\\z"));
     return pattern.match(host).hasMatch();
 }
 

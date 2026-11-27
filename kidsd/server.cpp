@@ -18,6 +18,8 @@ constexpr int kMaxRoundsPerTurn = 8; // API calls one kid action may cause
 // A project's conversation stops growing at about 150K tokens, which bounds
 // what one API call can cost (about $1 on Opus 5.5 with nothing cached).
 constexpr qsizetype kMaxHistoryChars = 600000;
+constexpr int kMaxSessionsPerKid = 20;   // older idle projects are forgotten
+constexpr int kMaxConnectionsPerUid = 8;
 
 QJsonObject error(const QString &code, const QString &kidText = {}) {
     QJsonObject o{{"ok", false}, {"error", code}};
@@ -26,7 +28,8 @@ QJsonObject error(const QString &code, const QString &kidText = {}) {
 }
 
 bool validProject(const QString &project) {
-    static const QRegularExpression pattern(QStringLiteral("^[a-z0-9][a-z0-9-]{0,39}$"));
+    // \A and \z: unlike ^ and $, they don't let a trailing newline through.
+    static const QRegularExpression pattern(QStringLiteral("\\A[a-z0-9][a-z0-9-]{0,39}\\z"));
     return pattern.match(project).hasMatch();
 }
 
@@ -40,6 +43,13 @@ Server::Server(ServerConfig config, QObject *parent)
     : QObject(parent), m_config(std::move(config)), m_ledger(m_config.stateDir + "/ledger.json") {
     if (!m_config.apiKey.isEmpty())
         m_client = std::make_unique<AnthropicClient>(m_config.apiKey, m_config.apiBase);
+}
+
+Server::~Server() {
+    // Open sockets outlive this object's members during destruction; stop
+    // them reaching back into a half-destroyed server.
+    for (auto *socket : m_server.findChildren<QLocalSocket *>()) socket->disconnect(this);
+    m_server.close();
 }
 
 bool Server::start(QString *errorOut) {
@@ -85,14 +95,25 @@ void Server::onConnection() {
         const auto uid = Identity::peerUid(socket->socketDescriptor());
         const auto kid = Identity::resolveKid(uid, m_settings, Identity::systemUserName, m_config.devUid, m_config.devKid);
         connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
-        if (kid.isEmpty()) {
-            send(socket, error("not_a_kid"));
+        if (kid.isEmpty() || m_connections.value(uid) >= kMaxConnectionsPerUid) {
+            send(socket, error(kid.isEmpty() ? "not_a_kid" : "too_many_connections"));
             socket->disconnectFromServer();
             continue;
         }
+        ++m_connections[uid];
+        connect(socket, &QObject::destroyed, this, [this, uid] {
+            if (--m_connections[uid] <= 0) m_connections.remove(uid);
+        });
         connect(socket, &QLocalSocket::readyRead, this, [this, socket, kid] {
             while (socket->canReadLine()) {
                 const auto line = socket->readLine(kMaxLine);
+                if (!line.endsWith('\n')) {
+                    // Longer than any real request: drop the connection
+                    // rather than buffer it.
+                    send(socket, error("too_large"));
+                    socket->disconnectFromServer();
+                    return;
+                }
                 const auto doc = QJsonDocument::fromJson(line);
                 if (!doc.isObject()) {
                     send(socket, error("bad_request"));
@@ -143,6 +164,7 @@ QJsonObject Server::hello(const QString &kid) const {
 }
 
 QJsonObject Server::shelf(const QString &kid) const {
+    if (!m_settings.kid(kid)) return error("not_a_kid");
     QJsonArray videos;
     for (const auto &v : m_settings.videosFor(kid)) videos.append(QJsonObject{{"id", v.id}, {"title", v.title}});
     return QJsonObject{{"videos", videos}};
@@ -169,6 +191,7 @@ void Server::workshopTurn(const QString &kid, const QJsonObject &request, Respon
     if (op == "workshop.reset") {
         if (m_busy.contains(kid)) return respond(error("busy"));
         m_sessions.remove(key);
+        m_lastUsed.remove(key);
         return respond({});
     }
     if (m_busy.contains(kid)) return respond(error("busy", "Still working on the last one..."));
@@ -183,81 +206,137 @@ void Server::workshopTurn(const QString &kid, const QJsonObject &request, Respon
         return respond(error(blocked, kidText.value(blocked)));
     }
 
-    auto &session = m_sessions[key];
-    if (!session) {
-        const auto *k = m_settings.kid(kid);
-        session = std::make_shared<WorkshopSession>(k->name, k->age);
-        session->maxTokens = m_config.maxTokens;
-    }
-
-    if (op == "workshop.say" && session->historyChars() > kMaxHistoryChars)
-        return respond(error("project_full", "This chat is very long. Start a fresh chat to keep building!"));
+    const bool isNew = !m_sessions.contains(key);
+    const auto session = sessionFor(kid, key);
+    const auto before = session->state();
+    auto reject = [&](const QString &code, const QString &message) {
+        if (isNew) {
+            m_sessions.remove(key);
+            m_lastUsed.remove(key);
+        }
+        respond(error(code, message));
+    };
 
     QString e;
     if (op == "workshop.say") {
+        if (session->historyChars() > kMaxHistoryChars)
+            return reject("project_full", "This chat is very long. Start a fresh chat to keep building!");
         const auto text = request.value("text").toString();
-        if (!session->addKidText(text, &e)) return respond(error("bad_request", e));
+        if (!session->addKidText(text, &e)) return reject("bad_request", e);
         transcript(kid, project, "kid", text.trimmed());
-    } else if (!session->addToolResults(request.value("results").toArray(), &e)) {
-        return respond(error("bad_request", e));
+    } else {
+        const auto results = request.value("results").toArray();
+        if (session->historyChars() + QJsonDocument(results).toJson(QJsonDocument::Compact).size() > kMaxHistoryChars)
+            return reject("project_full", "This chat is very long. Start a fresh chat to keep building!");
+        if (!session->addToolResults(results, &e)) return reject("bad_request", e);
+        // The parent sees what the app sent back, briefly: what the kid's
+        // computer told the model is part of the conversation too.
+        QStringList summary;
+        for (const auto &r : results) {
+            const auto content = r.toObject().value("content").toString();
+            summary << (content.size() > 300 ? content.left(300) + "..." : content);
+        }
+        transcript(kid, project, "tool_results", summary.join("\n---\n"));
     }
     m_busy.insert(kid);
-    runWorkshop(kid, key, 0, respond);
+    runWorkshop(Turn{kid, key, project, before, {}, 0}, respond);
 }
 
-void Server::runWorkshop(const QString &kid, const QString &key, int round, Respond respond) {
-    const auto project = key.section('/', 1);
-    auto finish = [this, kid, respond](QJsonObject reply) {
+std::shared_ptr<WorkshopSession> Server::sessionFor(const QString &kid, const QString &key) {
+    m_lastUsed[key] = QDateTime::currentMSecsSinceEpoch();
+    auto &session = m_sessions[key];
+    if (session) return session;
+
+    // Keep at most kMaxSessionsPerKid projects in memory; forget the least
+    // recently used. Their files are on the kid's disk; only the chat goes.
+    const auto prefix = kid + "/";
+    QStringList mine;
+    for (auto it = m_sessions.cbegin(); it != m_sessions.cend(); ++it)
+        if (it.key().startsWith(prefix) && it.key() != key) mine << it.key();
+    while (mine.size() >= kMaxSessionsPerKid) {
+        const auto oldest = *std::min_element(mine.cbegin(), mine.cend(), [this](const QString &a, const QString &b) {
+            return m_lastUsed.value(a) < m_lastUsed.value(b);
+        });
+        m_sessions.remove(oldest);
+        m_lastUsed.remove(oldest);
+        mine.removeOne(oldest);
+    }
+
+    const auto *k = m_settings.kid(kid);
+    session = std::make_shared<WorkshopSession>(k->name, k->age);
+    session->maxTokens = m_config.maxTokens;
+    return session;
+}
+
+void Server::runWorkshop(Turn turn, Respond respond) {
+    const auto session = m_sessions.value(turn.key);
+    auto finish = [this, kid = turn.kid, respond](const QJsonObject &reply) {
         m_busy.remove(kid);
         respond(reply);
     };
-    const auto session = m_sessions.value(key);
-    if (!session) return finish(error("reset"));
-    if (round >= kMaxRoundsPerTurn) return finish(error("too_many_rounds", "That got complicated. Try a smaller step!"));
-    if (const auto blocked = workshopBlocked(kid); blocked == "over_budget")
-        return finish(error(blocked, "That's all the building for today. Come back tomorrow!"));
+    // Anything that stops a kid action partway puts the conversation back as
+    // it was, so the project still works and the kid (or app) can retry.
+    auto undo = [this, turn, session, finish](const QString &code, const QString &message) {
+        if (session) session->restore(turn.before);
+        finish(error(code, message));
+    };
 
-    const auto ws = m_settings.workshopFor(kid);
+    if (!session) return finish(error("reset"));
+    if (!m_settings.kid(turn.kid)) return undo("not_a_kid", {});
+    if (turn.round >= kMaxRoundsPerTurn) return undo("too_many_rounds", "That got complicated. Try a smaller step!");
+    // Every API call is checked, not just the first: the hours window, the
+    // switch and the budget can all change while a kid action is running.
+    if (const auto blocked = workshopBlocked(turn.kid); !blocked.isEmpty())
+        return undo(blocked, blocked == "over_budget" ? "That's all the building for today. Come back tomorrow!"
+                                                      : "Workshop is closed right now.");
+
+    const auto ws = m_settings.workshopFor(turn.kid);
     const auto *model = m_models.find(ws.model);
     const auto body = session->buildRequest(ws, *model);
-    m_client->createMessage(body, session->betas(ws, *model), [=, this](const AnthropicClient::Reply &reply) {
+    m_client->createMessage(body, session->betas(ws, *model), [=, this](const AnthropicClient::Reply &reply) mutable {
         if (!reply.error.isEmpty()) {
-            qWarning().noquote() << "kidsd: API error for" << kid << reply.error;
-            return finish(error("upstream", "Something went wrong. Try again in a minute."));
+            qWarning().noquote() << "kidsd: API error for" << turn.kid << reply.error;
+            return undo("upstream", "Something went wrong. Try again in a minute.");
         }
         if (m_config.logApi)
             qInfo().noquote() << "kidsd: api" << reply.body.value("model").toString()
                               << reply.body.value("stop_reason").toString()
                               << QJsonDocument(reply.body.value("usage").toObject()).toJson(QJsonDocument::Compact);
-        m_ledger.add(kid, m_models.cost(reply.body.value("usage").toObject(), reply.body.value("model").toString()));
+        m_ledger.add(turn.kid, m_models.cost(reply.body.value("usage").toObject(), reply.body.value("model").toString()));
 
         const auto result = session->applyResponse(reply.body);
-        if (!result.text.isEmpty()) transcript(kid, project, "workshop", result.text);
-        if (!result.flagReason.isEmpty()) {
-            transcript(kid, project, "flag", result.flagReason, result.flagReason);
-            qWarning().noquote() << "kidsd: flagged for a grown-up:" << kid << result.flagReason;
+        for (const auto &reason : result.flagReasons) {
+            transcript(turn.kid, turn.project, "flag", reason, reason);
+            qWarning().noquote() << "kidsd: flagged for a grown-up:" << turn.kid << reason;
+        }
+        if (result.outcome == WorkshopSession::Outcome::Refused) {
+            transcript(turn.kid, turn.project, "refused", result.text, "refused");
+            return finish(QJsonObject{{"outcome", "refused"}, {"text", result.text},
+                                      {"spent_today_usd", m_ledger.spentToday(turn.kid)}, {"daily_budget_usd", ws.dailyBudgetUsd}});
+        }
+        if (result.outcome == WorkshopSession::Outcome::ContextFull)
+            return undo("project_full", "This chat is very long. Start a fresh chat to keep building!");
+        if (result.outcome == WorkshopSession::Outcome::Error) {
+            qWarning().noquote() << "kidsd:" << result.error;
+            return undo("upstream", "Something went wrong. Try again in a minute.");
         }
 
-        const auto ledgerNow = m_ledger.spentToday(kid);
-        QJsonObject out{{"text", result.text}, {"spent_today_usd", ledgerNow}, {"daily_budget_usd", ws.dailyBudgetUsd}};
-        switch (result.outcome) {
-        case WorkshopSession::Outcome::Reply:
-            out.insert("outcome", "reply");
-            return finish(out);
-        case WorkshopSession::Outcome::ToolCalls:
-            out.insert("outcome", "tool_calls");
-            out.insert("tool_calls", result.toolCalls);
-            return finish(out);
-        case WorkshopSession::Outcome::Refused:
-            transcript(kid, project, "refused", result.text, "refused");
-            out.insert("outcome", "refused");
-            return finish(out);
-        case WorkshopSession::Outcome::Continue:
-            return runWorkshop(kid, key, round + 1, respond);
-        case WorkshopSession::Outcome::Error:
-            qWarning().noquote() << "kidsd:" << result.error;
-            return finish(error("upstream", "Something went wrong. Try again in a minute."));
+        if (!result.text.isEmpty()) {
+            transcript(turn.kid, turn.project, "workshop", result.text);
+            turn.texts << result.text;
         }
+        if (result.outcome == WorkshopSession::Outcome::Continue) {
+            ++turn.round;
+            return runWorkshop(turn, respond);
+        }
+
+        // Text from every API call in this kid action, not just the last:
+        // a "talk to a grown-up" that came with a flag must reach the kid.
+        QJsonObject out{{"text", turn.texts.join("\n\n")},
+                        {"spent_today_usd", m_ledger.spentToday(turn.kid)}, {"daily_budget_usd", ws.dailyBudgetUsd}};
+        out.insert("outcome", result.outcome == WorkshopSession::Outcome::ToolCalls ? "tool_calls" : "reply");
+        if (result.outcome == WorkshopSession::Outcome::ToolCalls) out.insert("tool_calls", result.toolCalls);
+        finish(out);
     });
 }
 

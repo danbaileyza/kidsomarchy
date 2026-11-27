@@ -72,8 +72,11 @@ public:
                 if (buffer->size() < headerEnd + 4 + length) return;
                 requests << QJsonDocument::fromJson(buffer->mid(headerEnd + 4, length)).object();
                 betaHeaders << beta;
-                const auto body = QJsonDocument(responses.isEmpty() ? QJsonObject{} : responses.takeFirst()).toJson();
-                s->write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                auto next = responses.isEmpty() ? QJsonObject{} : responses.takeFirst();
+                const int status = next.value("__status").toInt(200);
+                next.remove("__status");
+                const auto body = QJsonDocument(next).toJson();
+                s->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
                          + QByteArray::number(body.size()) + "\r\n\r\n" + body);
                 s->disconnectFromHost();
             });
@@ -158,6 +161,7 @@ private slots:
         const auto in2 = parse(R"({"kids": [{"user": "jamie", "age": 7}, {"user": "jamie", "age": 9}]})");
 
         QVERIFY(!s.loadJson(in2, m, &error));
+        QVERIFY(!s.loadJson(QJsonObject{{"kids", QJsonArray{QJsonObject{{"user", "jamie\n"}, {"age", 7}}}}}, m, &error));
         const auto in3 = parse(R"({"kids": [{"user": "sam", "age": 9, "workshop": {"effort": "turbo"}}]})");
 
         QVERIFY(!s.loadJson(in3, m, &error));
@@ -193,6 +197,10 @@ private slots:
         QCOMPARE(reloaded.spentToday("jamie", today), 0.5);
         QCOMPARE(reloaded.spentToday("sam", today), 0.0);
         QCOMPARE(reloaded.spentToday("jamie", today.addDays(1)), 0.0);
+        // A clock stepping back a day doesn't hand out a fresh budget.
+        Ledger l2(dir.filePath("ledger2.json"));
+        l2.add("sam", 0.75, today);
+        QCOMPARE(l2.spentToday("sam", today.addDays(-1)), 0.75);
     }
 
     void identityOnlyResolvesKids() {
@@ -258,11 +266,57 @@ private slots:
             {"type": "text", "text": "Sorry to hear that. Please tell a grown-up you trust."},
             {"type": "tool_use", "id": "f1", "name": "flag_for_grown_up", "input": {"reason": "says a classmate is mean to her"}}]})"));
         QCOMPARE(r.outcome, WorkshopSession::Outcome::Continue);
-        QCOMPARE(r.flagReason, QStringLiteral("says a classmate is mean to her"));
+        QCOMPARE(r.flagReasons, QStringList{"says a classmate is mean to her"});
         QVERIFY(!w.awaitingToolResults());
         const auto last = w.messages().last().toObject();
         QCOMPARE(last.value("role").toString(), QStringLiteral("user"));
         QCOMPARE(last.value("content").toArray().first().toObject().value("tool_use_id").toString(), QStringLiteral("f1"));
+    }
+
+    void emptyToolResultsRefused() {
+        // Review finding: with nothing pending, an empty result list used to
+        // pass and send a malformed request.
+        WorkshopSession w("Sam", 9);
+        QString error;
+        QVERIFY(!w.addToolResults(QJsonArray{}, &error));
+        QVERIFY(w.messages().isEmpty());
+        QVERIFY(w.addKidText("hi", nullptr));
+        QVERIFY(!w.addToolResults(QJsonArray{}, &error));
+    }
+
+    void flagsSurviveCutOffAndRepeat() {
+        WorkshopSession w("Jamie", 7);
+        QVERIFY(w.addKidText("hi", nullptr));
+        const auto in = parse(R"({"stop_reason": "max_tokens", "content": [
+            {"type": "tool_use", "id": "f1", "name": "flag_for_grown_up", "input": {"reason": "first"}},
+            {"type": "tool_use", "id": "f2", "name": "flag_for_grown_up", "input": {"reason": "second"}},
+            {"type": "tool_use", "id": "f3", "name": "flag_for_grown_up", "input": {}}]})");
+        const auto r = w.applyResponse(in);
+        QCOMPARE(r.flagReasons, (QStringList{"first", "second"}));
+        QCOMPARE(r.outcome, WorkshopSession::Outcome::Continue);
+        QCOMPARE(w.messages().last().toObject().value("content").toArray().size(), 3);
+    }
+
+    void contextFullAppendsNothing() {
+        WorkshopSession w("Sam", 9);
+        QVERIFY(w.addKidText("hi", nullptr));
+        const auto before = w.messages();
+        const auto r = w.applyResponse(parse(R"({"stop_reason": "model_context_window_exceeded", "content": []})"));
+        QCOMPARE(r.outcome, WorkshopSession::Outcome::ContextFull);
+        QCOMPARE(w.messages(), before);
+    }
+
+    void stateRestores() {
+        WorkshopSession w("Sam", 9);
+        QVERIFY(w.addKidText("make a maze", nullptr));
+        w.applyResponse(parse(R"({"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t1", "name": "list_files", "input": {}}]})"));
+        const auto saved = w.state();
+        QVERIFY(w.addToolResults(QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "x"}}}, nullptr));
+        QVERIFY(!w.awaitingToolResults());
+        w.restore(saved);
+        QVERIFY(w.awaitingToolResults());
+        QVERIFY(w.addToolResults(QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "x"}}}, nullptr));
     }
 
     void refusalStartsOver() {
@@ -342,6 +396,8 @@ private slots:
         const auto in7 = parse(R"({"extra_block": ["*"]})");
 
         QVERIFY(!BrowserSettings::parse(in7, s, &error));
+        QVERIFY(!BrowserSettings::validHost("nasa.gov\n"));
+        QVERIFY(BrowserSettings::validHost("nasa.gov"));
         const auto in8 = parse(R"({"block_groups": ["nope"]})");
 
         QVERIFY(BrowserSettings::parse(in8, s, &error));
@@ -430,7 +486,68 @@ private slots:
         // Transcripts are kept for the parent.
         QFile log(config.stateDir + "/transcripts/jamie/" + QDate::currentDate().toString(Qt::ISODate) + ".jsonl");
         QVERIFY(log.open(QIODevice::ReadOnly));
-        QCOMPARE(log.readAll().count('\n'), 3);
+        // kid, workshop, tool_results, workshop
+        QCOMPARE(log.readAll().count('\n'), 4);
+    }
+
+    void daemonUndoesFailedCalls() {
+        // Review finding: a failed API call left the kid's message (or the
+        // tool results) in the conversation, so it couldn't be retried.
+        QTemporaryDir dir;
+        QFile settings(dir.filePath("settings.json"));
+        QVERIFY(settings.open(QIODevice::WriteOnly));
+        settings.write(kSettings);
+        settings.close();
+
+        FakeApi api;
+        api.responses << parse(R"({"model": "claude-opus-5-5", "stop_reason": "tool_use", "usage": {},
+            "content": [{"type": "tool_use", "id": "t1", "name": "list_files", "input": {}}]})")
+                      << parse(R"({"__status": 529, "type": "error", "error": {"type": "overloaded_error", "message": "busy"}})")
+                      << parse(R"({"model": "claude-opus-5-5", "stop_reason": "end_turn", "usage": {},
+            "content": [{"type": "text", "text": "Sorry, I felt worried. Please talk to a grown-up."},
+                        {"type": "tool_use", "id": "f1", "name": "flag_for_grown_up", "input": {"reason": "sad"}}]})")
+                      << parse(R"({"model": "claude-opus-5-5", "stop_reason": "end_turn", "usage": {},
+            "content": [{"type": "text", "text": "Want to build something?"}]})");
+
+        ServerConfig config;
+        config.settingsPath = settings.fileName();
+        config.modelsPath = QStringLiteral(SOURCE_ROOT "/data/models.json");
+        config.socketPath = dir.filePath("kidsd.sock");
+        config.stateDir = dir.filePath("state");
+        config.apiKey = "test-key";
+        config.apiBase = api.url();
+        config.devUid = getuid();
+        config.devKid = "jamie";
+        Server server(config);
+        QVERIFY(server.start(nullptr));
+
+        QLocalSocket client;
+        client.connectToServer(config.socketPath);
+        QVERIFY(client.waitForConnected(2000));
+        auto call = [&](const QJsonObject &request) -> QJsonObject {
+            client.write(QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n');
+            if (!QTest::qWaitFor([&] { return client.canReadLine(); }, 5000)) return {{"timeout", true}};
+            return QJsonDocument::fromJson(client.readLine()).object();
+        };
+        const QJsonObject results{{"op", "workshop.tool_results"}, {"project", "p"},
+                                  {"results", QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "(empty)"}}}}};
+
+        QCOMPARE(call({{"op", "workshop.say"}, {"project", "p"}, {"text", "hi"}}).value("outcome").toString(), QStringLiteral("tool_calls"));
+        QCOMPARE(call(results).value("error").toString(), QStringLiteral("upstream"));
+        // The same results can be sent again, and the flag's gentle text
+        // reaches the kid along with the final reply.
+        const auto retried = call(results);
+        QCOMPARE(retried.value("outcome").toString(), QStringLiteral("reply"));
+        QVERIFY(retried.value("text").toString().contains("talk to a grown-up"));
+        QVERIFY(retried.value("text").toString().contains("Want to build something?"));
+        // Nothing pending now, so empty results are refused without an API call.
+        const auto requestsBefore = api.requests.size();
+        QCOMPARE(call({{"op", "workshop.tool_results"}, {"project", "p"}, {"results", QJsonArray{}}}).value("error").toString(),
+                 QStringLiteral("bad_request"));
+        QCOMPARE(api.requests.size(), requestsBefore);
+        // A project name with a trailing newline is refused.
+        QCOMPARE(call({{"op", "workshop.say"}, {"project", "p\n"}, {"text", "hi"}}).value("error").toString(),
+                 QStringLiteral("bad_project"));
     }
 
     void daemonStopsAtBudget() {
