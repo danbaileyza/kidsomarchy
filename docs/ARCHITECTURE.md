@@ -116,8 +116,27 @@ follow its guidance for organisations serving minors. That guidance asks for AI
 disclosure (the prompt and the app), content moderation, and monitoring
 (transcripts and flags). API inputs and outputs are deleted within 30 days by
 default and aren't used for training (privacy.claude.com, read 2026-11-27).
-Not yet read: the Commercial Terms, the child-safety guidance for developers,
-and the age terms. Read those before the kids use Workshop.
+Also read on 2026-11-27 (summarised, not legal advice):
+
+- **Commercial Terms** (effective 2025-06-17): no age minimum for end users,
+  and customers may power products for "end users". But the preamble says
+  "Services under these Terms are not for consumer use", and the terms don't
+  say how that applies to a parent's own non-commercial tool. That's the
+  parent's call. Section D.3 asks customers to tell users that outputs should
+  be checked.
+- **Guidance for organisations serving minors** (2026-03-16) and **child-safety
+  guidance for developers** (2026-06-26): both are written for organisations,
+  not families. They list age verification, content moderation and filtering,
+  monitoring and reporting, educational guidance for minors, a child-safety
+  system prompt, AI disclosure ("must"), and COPPA compliance stated publicly.
+  The account can be suspended if these aren't implemented when Anthropic
+  asks.
+- **What we cover:** accounts restrict Workshop to the kids the parent named
+  (in place of age verification), the child-safety system prompt, AI
+  disclosure, refusals, transcripts and flags for the parent. **Not yet:** a
+  separate content filter on what the kid types and what comes back, a
+  parent-facing viewer for transcripts and flags, and in-app guidance for kids.
+  A COPPA statement only matters if this is ever offered to other families.
 
 ## Kids TV
 
