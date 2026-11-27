@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Workshop
+Comment=Build games and toys with an AI helper
+Exec=workshop
+Icon=workshop
+Terminal=false
+Categories=Education;Development;

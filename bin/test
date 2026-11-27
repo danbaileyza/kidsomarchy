@@ -6,3 +6,5 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 export QT_QPA_PLATFORM=offscreen
 "$ROOT/build/tests/core/tst_core" "$@"
 "$ROOT/build/tests/guard/tst_guard" "$@"
+"$ROOT/build/tests/workshop/files/tst_files" "$@"
+"$ROOT/build/tests/workshop/preview/tst_preview" "$@"

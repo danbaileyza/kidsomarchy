@@ -38,7 +38,8 @@ plain HTTP (`core/anthropic.cpp`).
 | `kidsd/` | The daemon |
 | `kidsctl/` | Parent settings command |
 | `kidstv/` | Kids TV app |
-| `workshop/`, `quests/` | Not started; see their READMEs |
+| `workshop/` | Workshop app: chat, confined file tools, sealed preview (see its README) |
+| `quests/` | Not started; see its README |
 | `data/` | `models.json` (allowlist and prices), the Workshop system prompt, an example settings file |
 | `systemd/` | Service unit and sysusers entry (not installed yet) |
 | `tests/` | Qt Test suites; `bin/test` runs them offscreen |
@@ -59,7 +60,9 @@ process can't forge earlier turns or add instructions. Tool results must
 answer exactly the calls that were issued. History is only appended to.
 
 **Files stay with the kid.** Workshop's file tools (write, read, list,
-preview) run inside the Workshop app, as the kid, inside `~/Workshop/<project>`.
+preview) run inside the Workshop app, as the kid, inside `~/Workshop/<project>`,
+opened with `openat2` so nothing outside the folder can be reached.
+The preview can show only the project; see `workshop/README.md`.
 The daemon never writes into a kid's home; a privileged writer there would be
 open to symlink tricks. The one tool the daemon runs itself is
 `flag_for_grown_up`, which only records a note for the parent.

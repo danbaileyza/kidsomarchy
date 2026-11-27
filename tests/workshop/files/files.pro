@@ -1,0 +1,9 @@
+TEMPLATE = app
+CONFIG += c++17 console testcase
+CONFIG -= app_bundle
+QT += core testlib
+QT -= gui
+TARGET = tst_files
+INCLUDEPATH += ../../../workshop/src
+HEADERS += ../../../workshop/src/projectfiles.h
+SOURCES += tst_files.cpp ../../../workshop/src/projectfiles.cpp

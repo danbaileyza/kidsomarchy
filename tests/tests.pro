@@ -1,2 +1,2 @@
 TEMPLATE = subdirs
-SUBDIRS = core guard
+SUBDIRS = core guard workshop

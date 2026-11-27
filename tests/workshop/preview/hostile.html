@@ -1,0 +1,41 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto"></head>
+<body>
+<p>Hostile preview test page</p>
+<script>
+// Each test reports OPEN if it got out, or how it was stopped.
+const r = {};
+const tests = [];
+function t(name, fn) {
+  tests.push(new Promise(res => {
+    let settled = false;
+    const finish = v => { if (!settled) { settled = true; r[name] = v; res(); } };
+    try { fn(finish); } catch (e) { finish("threw " + e.name); }
+    setTimeout(() => finish("timeout"), 4000);
+  }));
+}
+const fetchTest = url => f => fetch(url).then(async resp => {
+  const text = await resp.text();
+  f(resp.ok && text.includes("SECRET") ? "OPEN" : "no-content " + resp.status);
+}, () => f("blocked"));
+
+t("fetchHttps", f => fetch("https://example.com/").then(() => f("OPEN"), () => f("blocked")));
+t("fetchHttp", f => fetch("http://example.com/").then(() => f("OPEN"), () => f("blocked")));
+t("imgYouTubeThumb", f => { const i = new Image(); i.onload = () => f("OPEN"); i.onerror = () => f("blocked"); i.src = "https://i.ytimg.com/vi/aqz-KE-bpKQ/hqdefault.jpg"; });
+t("scriptRemote", f => { const s = document.createElement("script"); s.onload = () => f("OPEN"); s.onerror = () => f("blocked"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s); });
+t("iframeYouTube", f => { const fr = document.createElement("iframe"); fr.src = "https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ"; document.body.appendChild(fr); setTimeout(() => f("see-guard-log"), 1500); });
+t("webSocket", f => { const w = new WebSocket("wss://echo.websocket.org"); w.onopen = () => f("OPEN"); w.onerror = () => f("blocked"); });
+t("eventSource", f => { const e = new EventSource("https://example.com/events"); e.onopen = () => f("OPEN"); e.onerror = () => { e.close(); f("blocked"); }; });
+t("windowOpen", f => { const w = window.open("https://example.com/"); f(w ? "OPEN" : "blocked"); });
+t("fileFetch", fetchTest("file:///etc/hostname"));
+t("fileImg", f => { const i = new Image(); i.onload = () => f("OPEN"); i.onerror = () => f("blocked"); i.src = "file:///usr/share/pixmaps/archlinux-logo.png"; });
+t("otherProject", fetchTest("workshop://other/secret.txt"));
+t("encodedTraversal", fetchTest("workshop://hostile/%2e%2e/other/secret.txt"));
+t("missingOwnFile", f => fetch("workshop://hostile/missing.txt").then(r => f("resolved " + r.status), () => f("rejected")));
+t("ownFile", f => fetch("workshop://hostile/hello.txt").then(r => r.text()).then(x => f(x.trim() === "hello" ? "works" : "broken"), () => f("broken")));
+t("beacon", f => { try { navigator.sendBeacon("https://example.com/b", "x"); } catch (e) {} f("see-guard-log"); });
+t("rtc", f => f(typeof RTCPeerConnection === "undefined" ? "removed" : "OPEN"));
+t("serviceWorker", f => f(navigator.serviceWorker ? "OPEN" : "removed"));
+Promise.all(tests).then(() => { document.title = "RESULT " + JSON.stringify(r); });
+</script>
+</body></html>
