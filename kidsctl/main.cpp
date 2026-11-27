@@ -3,12 +3,14 @@
 //   kidsctl models                         models the parent may pick
 //   kidsctl show [--kid USER]              effective settings
 //   kidsctl set KEY VALUE [--kid USER]     change one setting
+//   kidsctl browser groups|render|apply|status   kids' Chromium policy
 //
 // Every change is validated with the same code the daemon uses, then saved
 // atomically; the daemon notices the new file on its own. In production the
 // settings file is root-owned, so this runs with sudo (and later behind
 // upstream Omarchy's `omarchy-parent` command).
 
+#include "browser.h"
 #include "models.h"
 #include "settings.h"
 
@@ -42,6 +44,12 @@ QJsonValue parseValue(const QString &key, const QString &text) {
         const double v = text.toDouble(&ok);
         return ok ? QJsonValue(v) : QJsonValue::Undefined;
     }
+    if (key == "block_groups" || key == "extra_block" || key == "allow") {
+        // A comma-separated list; an empty string clears it.
+        QStringList items;
+        for (const auto &part : text.split(',', Qt::SkipEmptyParts)) items << part.trimmed().toLower();
+        return QJsonArray::fromStringList(items);
+    }
     if (key == "hours") {
         const auto parts = text.split('-');
         if (parts.size() != 2) return QJsonValue::Undefined;
@@ -63,8 +71,11 @@ int main(int argc, char *argv[]) {
     QCommandLineOption kid("kid", "Apply to one kid instead of every kid.", "user");
     QCommandLineOption settingsPath("settings", "Parent settings file.", "path", "/etc/kidsomarchy/settings.json");
     QCommandLineOption modelsPath("models", "Model catalog.", "path", "/usr/share/kidsomarchy/models.json");
-    cli.addOptions({kid, settingsPath, modelsPath});
-    cli.addPositionalArgument("command", "models | show | set KEY VALUE");
+    QCommandLineOption browserData("browser-data", "Browser policy data.", "path", "/usr/share/kidsomarchy/browser-policy.json");
+    QCommandLineOption policyDir("policy-dir", "Write browser policies here instead of /etc (for testing).", "dir");
+    QCommandLineOption dryRun("dry-run", "Show what browser apply would do.");
+    cli.addOptions({kid, settingsPath, modelsPath, browserData, policyDir, dryRun});
+    cli.addPositionalArgument("command", "models | show | set KEY VALUE | browser groups|render|apply|status");
     cli.process(app);
 
     const auto args = cli.positionalArguments();
@@ -89,6 +100,12 @@ int main(int argc, char *argv[]) {
     Settings settings;
     if (!settings.loadJson(root, models, &error)) return fail(error);
 
+    BrowserPolicy browser;
+    if (!browser.load(cli.value(browserData), &error)) return fail(error);
+
+    if (args[0] == "browser")
+        return browserCommand(args, settings, browser, cli.value(kid), cli.value(policyDir), cli.isSet(dryRun));
+
     if (args[0] == "show") {
         QStringList users;
         if (cli.isSet(kid)) users << cli.value(kid);
@@ -105,15 +122,21 @@ int main(int argc, char *argv[]) {
                 << "  workshop.hours             " << ws.start.toString("HH:mm") << "-" << ws.end.toString("HH:mm") << "\n"
                 << "  workshop.refusal_fallback  " << (ws.refusalFallback ? "true" : "false") << "\n"
                 << "  tv.videos                  " << settings.videosFor(user).size() << "\n";
+            const auto b = settings.browserFor(user);
+            out << "  browser.mode               " << b.mode << "\n"
+                << "  browser.block_groups       " << b.blockGroups.join(",") << "\n"
+                << "  browser.extra_block        " << b.extraBlock.join(",") << "\n"
+                << "  browser.allow              " << b.allow.join(",") << "\n";
         }
         return 0;
     }
 
     if (args[0] == "set") {
-        if (args.size() != 3) return fail("usage: kidsctl set workshop.KEY VALUE [--kid USER]");
+        if (args.size() != 3) return fail("usage: kidsctl set workshop.KEY|browser.KEY VALUE [--kid USER]");
         const auto path = args[1];
-        if (!path.startsWith("workshop.")) return fail("only workshop.* settings can be set so far");
-        const auto key = path.mid(QStringLiteral("workshop.").size());
+        const auto section = path.section('.', 0, 0);
+        if (section != "workshop" && section != "browser") return fail("only workshop.* and browser.* settings can be set so far");
+        const auto key = path.section('.', 1);
         const auto value = parseValue(key, args[2]);
         if (value.isUndefined()) return fail(QStringLiteral("'%1' is not a valid value for %2").arg(args[2], path));
 
@@ -123,23 +146,25 @@ int main(int argc, char *argv[]) {
             for (int i = 0; i < kids.size(); ++i) {
                 auto k = kids[i].toObject();
                 if (k.value("user").toString() != cli.value(kid)) continue;
-                auto ws = k.value("workshop").toObject();
+                auto ws = k.value(section).toObject();
                 ws.insert(key, value);
-                k.insert("workshop", ws);
+                k.insert(section, ws);
                 kids[i] = k;
                 found = true;
             }
             if (!found) return fail(QStringLiteral("no kid named '%1'").arg(cli.value(kid)));
             root.insert("kids", kids);
         } else {
-            auto ws = root.value("workshop").toObject();
+            auto ws = root.value(section).toObject();
             ws.insert(key, value);
-            root.insert("workshop", ws);
+            root.insert(section, ws);
         }
 
         // Validate the whole result before writing anything.
         Settings next;
         if (!next.loadJson(root, models, &error)) return fail(error);
+        for (const auto &k : next.kids())
+            if (browser.render(next.browserFor(k.user), &error).isEmpty()) return fail(error);
 
         QSaveFile save(cli.value(settingsPath));
         if (!save.open(QIODevice::WriteOnly)) return fail("cannot write " + save.fileName() + " (try sudo)");

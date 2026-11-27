@@ -6,6 +6,8 @@
 #include <QStringList>
 #include <QTime>
 
+#include "browserpolicy.h"
+
 class ModelCatalog;
 
 struct WorkshopSettings {
@@ -25,6 +27,7 @@ struct Kid {
     QString name;
     int age = 0;
     QJsonObject workshopOverrides;
+    QJsonObject browserOverrides;
 };
 
 struct Video {
@@ -47,6 +50,8 @@ public:
     // The machine-wide Workshop settings with this kid's overrides applied.
     WorkshopSettings workshopFor(const QString &user) const;
     QList<Video> videosFor(const QString &user) const;
+    // The machine-wide browser settings with this kid's overrides applied.
+    BrowserSettings browserFor(const QString &user) const;
 
     QJsonObject json() const { return m_root; }
 
@@ -61,5 +66,6 @@ private:
     QList<Kid> m_kids;
     WorkshopSettings m_workshop;
     QList<Video> m_videos;
+    BrowserSettings m_browser;
     const ModelCatalog *m_models = nullptr;
 };

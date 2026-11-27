@@ -2,6 +2,7 @@
 // ledger, identity, and the Workshop conversation. Then one end-to-end run of
 // the daemon against a fake API server, so nothing reaches the real API.
 
+#include "browserpolicy.h"
 #include "identity.h"
 #include "ledger.h"
 #include "models.h"
@@ -151,9 +152,15 @@ private slots:
         const auto m = catalog();
         Settings s;
         QString error;
-        QVERIFY(!s.loadJson(parse(R"({"kids": [{"user": "Bad Name", "age": 7}]})"), m, &error));
-        QVERIFY(!s.loadJson(parse(R"({"kids": [{"user": "jamie", "age": 7}, {"user": "jamie", "age": 9}]})"), m, &error));
-        QVERIFY(!s.loadJson(parse(R"({"kids": [{"user": "sam", "age": 9, "workshop": {"effort": "turbo"}}]})"), m, &error));
+        const auto in1 = parse(R"({"kids": [{"user": "Bad Name", "age": 7}]})");
+
+        QVERIFY(!s.loadJson(in1, m, &error));
+        const auto in2 = parse(R"({"kids": [{"user": "jamie", "age": 7}, {"user": "jamie", "age": 9}]})");
+
+        QVERIFY(!s.loadJson(in2, m, &error));
+        const auto in3 = parse(R"({"kids": [{"user": "sam", "age": 9, "workshop": {"effort": "turbo"}}]})");
+
+        QVERIFY(!s.loadJson(in3, m, &error));
         QVERIFY(error.contains("sam"));
     }
 
@@ -275,6 +282,87 @@ private slots:
         QCOMPARE(r.outcome, WorkshopSession::Outcome::Continue);
         const auto result = w.messages().last().toObject().value("content").toArray().first().toObject();
         QVERIFY(result.value("is_error").toBool());
+    }
+
+    void browserExtensionIdMatchesChromium() {
+        // The id this machine's Chromium gives Omarchy's copy-url extension,
+        // read from a real profile's Preferences.
+        QCOMPARE(BrowserPolicy::unpackedExtensionId("/usr/share/omarchy/default/chromium/extensions/copy-url"),
+                 QStringLiteral("bgpiichlckmfanooecilcjemknkcpngb"));
+        QCOMPARE(BrowserPolicy::unpackedExtensionId("/usr/share/omarchy/default/chromium/extensions/yt-dlp"),
+                 QStringLiteral("dedjgknigfeelejglamclffonmophnfl"));
+    }
+
+    void browserBlocklistByDefault() {
+        BrowserPolicy policy;
+        QString error;
+        QVERIFY2(policy.load(QStringLiteral(SOURCE_ROOT "/data/browser-policy.json"), &error), qPrintable(error));
+        const auto json = policy.render(BrowserSettings{}, &error);
+        const auto blocked = json.value("URLBlocklist").toVariant().toStringList();
+        QVERIFY(blocked.contains("youtube.com"));
+        QVERIFY(blocked.contains("googlevideo.com"));
+        QVERIFY(blocked.contains("tiktok.com"));
+        QVERIFY(!blocked.contains("*"));
+        QVERIFY(!json.contains("URLAllowlist"));
+        QCOMPARE(json.value("ForceYouTubeRestrict").toInt(), 2);
+        // Only copy-url survives the extension block; yt-dlp doesn't.
+        QCOMPARE(json.value("ExtensionInstallAllowlist").toVariant().toStringList(),
+                 QStringList{"bgpiichlckmfanooecilcjemknkcpngb"});
+    }
+
+    void browserAllowlistMode() {
+        BrowserPolicy policy;
+        policy.load(QStringLiteral(SOURCE_ROOT "/data/browser-policy.json"));
+        BrowserSettings s;
+        QString error;
+        const auto in4 = parse(R"({"mode": "allowlist", "allow": ["nasa.gov"]})");
+
+        QVERIFY(BrowserSettings::parse(in4, s, &error));
+        const auto json = policy.render(s, &error);
+        const auto blocked = json.value("URLBlocklist").toVariant().toStringList();
+        const auto allowed = json.value("URLAllowlist").toVariant().toStringList();
+        QCOMPARE(blocked.first(), QStringLiteral("*"));
+        QVERIFY(blocked.contains("youtube.com"));
+        QVERIFY(allowed.contains("pbskids.org"));
+        QVERIFY(allowed.contains("nasa.gov"));
+    }
+
+    void browserRejectsBadInput() {
+        BrowserPolicy policy;
+        policy.load(QStringLiteral(SOURCE_ROOT "/data/browser-policy.json"));
+        BrowserSettings s;
+        QString error;
+        const auto in5 = parse(R"({"mode": "open"})");
+
+        QVERIFY(!BrowserSettings::parse(in5, s, &error));
+        // An ordinary string: moc misreads "//" inside a raw string as a comment.
+        const auto in6 = parse("{\"allow\": [\"https://nasa.gov/x\"]}");
+
+        QVERIFY(!BrowserSettings::parse(in6, s, &error));
+        const auto in7 = parse(R"({"extra_block": ["*"]})");
+
+        QVERIFY(!BrowserSettings::parse(in7, s, &error));
+        const auto in8 = parse(R"({"block_groups": ["nope"]})");
+
+        QVERIFY(BrowserSettings::parse(in8, s, &error));
+        QVERIFY(policy.render(s, &error).isEmpty());
+        QVERIFY(error.contains("nope"));
+    }
+
+    void browserPerKidOverride() {
+        const auto m = catalog();
+        Settings s;
+        auto root = parse(kSettings);
+        root.insert("browser", QJsonObject{{"mode", "blocklist"}});
+        auto kids = root.value("kids").toArray();
+        auto jamie = kids[0].toObject();
+        jamie.insert("browser", QJsonObject{{"mode", "allowlist"}});
+        kids[0] = jamie;
+        root.insert("kids", kids);
+        QString error;
+        QVERIFY2(s.loadJson(root, m, &error), qPrintable(error));
+        QCOMPARE(s.browserFor("jamie").mode, QStringLiteral("allowlist"));
+        QCOMPARE(s.browserFor("sam").mode, QStringLiteral("blocklist"));
     }
 
     void daemonEndToEnd() {

@@ -5,4 +5,5 @@ QT += core network
 QT -= gui
 TARGET = kidsctl
 include(../core.pri)
-SOURCES += main.cpp
+HEADERS += browser.h
+SOURCES += main.cpp browser.cpp

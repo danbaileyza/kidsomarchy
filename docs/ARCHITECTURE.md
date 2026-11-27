@@ -177,11 +177,45 @@ Also seen: the guard blocks Google's anti-bot script
 (`www.google.com/js/th/...`) and playback still works. If YouTube starts asking
 the player to prove it isn't a bot, that host may need allowing.
 
-**Still required:** blocking `youtube.com` in the kids' web browser. Without
-that, a kid can open YouTube in Chromium and the recommendations come back.
-The block belongs in Chromium's managed policy, which Omarchy 4.5 manages
-through `install/helpers/browser-policy.sh`. Repo A's per-age policy files are
-the model to follow; this needs care so it doesn't fight Omarchy's own policy.
+## The kids' web browser
+
+Kids TV only helps if the kids' own browser doesn't lead straight back to
+YouTube. `kidsctl browser apply` (run with sudo) writes a Chromium policy for
+each kid:
+
+- **One file per kid**, `/etc/chromium/policies/managed/kidsomarchy-<user>.json`
+  (and the Chrome and Brave folders if those browsers are installed), owned by
+  root, group = the kid's own private group, mode 0640. Chromium applies every
+  file it can read in that folder, so only that kid's Chromium gets it. kidsctl
+  refuses an account whose group is shared with anyone. The file is created
+  with its final owner and mode before it gets its content, then renamed into
+  place.
+- **Omarchy's own policy files stay.** Omarchy's helper only clears files in
+  that folder that aren't owned by root, so ours survive its updates.
+- **Blocklist mode** (the default) blocks groups from `data/browser-policy.json`:
+  `youtube` (including its video and image servers), `youtube-mirrors` and
+  `feeds` (TikTok, Instagram, Reddit, Twitch and similar). It can be worked
+  around: new sites that replay YouTube keep appearing, and Chromium's URL
+  block stops pages opening but, as far as we know, not a page's background
+  requests.
+- **Allowlist mode** opens only a starter list of kids' sites plus what the
+  parent adds (`kidsctl set browser.allow nasa.gov --kid jamie`). It's stricter
+  and suits younger kids.
+- **Always on:** SafeSearch, YouTube Restricted Mode, family DNS-over-HTTPS
+  (Cloudflare Family), no incognito, no developer tools, no sign-in, no
+  extension installs. Of Omarchy's bundled extensions only copy-url stays;
+  yt-dlp (which downloads YouTube) and whatsapp-slim are blocked. Their ids
+  come from the public key in each manifest and match a real profile.
+
+**Not yet checked live:** that a parent's Chromium, which can't read a kid's
+0640 file, skips it quietly and keeps working; and that the policy loads in a
+real kid account. Both need root and a kid account. Repo A checked the second
+part in a VM.
+
+**Not covered:** Firefox or Zen if installed (`kidsctl browser status` warns),
+and browsers a kid could install without root (Flatpak `--user`, an AppImage).
+Blocking those needs something below the browser, such as per-account DNS or
+firewall rules; that's later work.
 
 ## Running it in development
 

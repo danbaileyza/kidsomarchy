@@ -96,6 +96,7 @@ bool Settings::loadJson(const QJsonObject &root, const ModelCatalog &models, QSt
         k.age = o.value("age").toInt();
         if (k.age < 3 || k.age > 17) return fail(error, QStringLiteral("kid '%1' needs an age from 3 to 17").arg(k.user));
         k.workshopOverrides = o.value("workshop").toObject();
+        k.browserOverrides = o.value("browser").toObject();
         kids << k;
     }
 
@@ -126,7 +127,17 @@ bool Settings::loadJson(const QJsonObject &root, const ModelCatalog &models, QSt
         videos << v;
     }
 
+    BrowserSettings browser;
+    if (!BrowserSettings::parse(root.value("browser").toObject(), browser, error)) return false;
+    for (const auto &k : kids) {
+        BrowserSettings scratch = browser;
+        QString kidError;
+        if (!BrowserSettings::parse(k.browserOverrides, scratch, &kidError))
+            return fail(error, QStringLiteral("kid '%1': %2").arg(k.user, kidError));
+    }
+
     m_root = root;
+    m_browser = browser;
     m_kids = kids;
     m_workshop = workshop;
     m_videos = videos;
@@ -143,6 +154,12 @@ const Kid *Settings::kid(const QString &user) const {
 WorkshopSettings Settings::workshopFor(const QString &user) const {
     WorkshopSettings out = m_workshop;
     if (const auto *k = kid(user)) parseWorkshop(k->workshopOverrides, *m_models, out, nullptr);
+    return out;
+}
+
+BrowserSettings Settings::browserFor(const QString &user) const {
+    BrowserSettings out = m_browser;
+    if (const auto *k = kid(user)) BrowserSettings::parse(k->browserOverrides, out, nullptr);
     return out;
 }
 

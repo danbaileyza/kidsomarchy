@@ -1,0 +1,46 @@
+{
+  "_comment": "Chromium policy for kids' accounts. kidsctl browser apply merges 'policy' with the parent's browser settings and writes it to Chromium's managed-policy folder, readable only by the kidsomarchy-kids group, so the parent's own browser is unaffected. Policy names: https://chromeenterprise.google/policies/",
+  "policy": {
+    "ForceGoogleSafeSearch": true,
+    "ForceYouTubeRestrict": 2,
+    "IncognitoModeAvailability": 1,
+    "DeveloperToolsAvailability": 2,
+    "BrowserSignin": 0,
+    "PasswordManagerEnabled": false,
+    "DownloadRestrictions": 1,
+    "AllowDeletingBrowserHistory": false,
+    "DnsOverHttpsMode": "secure",
+    "DnsOverHttpsTemplates": "https://family.cloudflare-dns.com/dns-query",
+    "ExtensionInstallBlocklist": ["*"]
+  },
+  "_extensions_comment": "Omarchy's Chromium loads three unpacked extensions with --load-extension. With every extension blocked, Chromium shows an error for each one it refuses, so the ones a kid may keep are allowed by id. Unpacked ids come from the extension's folder path; kidsctl computes them. yt-dlp (downloads YouTube) and whatsapp-slim stay blocked.",
+  "allowed_unpacked_extensions": [
+    "/usr/share/omarchy/default/chromium/extensions/copy-url"
+  ],
+  "block_groups": {
+    "youtube": {
+      "label": "YouTube and its video servers",
+      "hosts": ["youtube.com", "youtu.be", "youtube-nocookie.com", "youtubekids.com", "googlevideo.com", "ytimg.com"]
+    },
+    "youtube-mirrors": {
+      "label": "Well-known sites that replay YouTube (incomplete: new ones appear all the time)",
+      "hosts": ["invidious.io", "yewtu.be", "inv.nadeko.net", "invidious.nerdvpn.de", "piped.video", "piped.kavin.rocks", "poketube.fun", "freetube.writingways.io", "nsfwyoutube.com"]
+    },
+    "feeds": {
+      "label": "Endless video and social feeds",
+      "hosts": ["tiktok.com", "instagram.com", "facebook.com", "snapchat.com", "x.com", "twitter.com", "reddit.com", "twitch.tv", "kick.com", "dailymotion.com", "threads.net"]
+    }
+  },
+  "starter_allowlist": [
+    "pbskids.org",
+    "starfall.com",
+    "kids.nationalgeographic.com",
+    "sesamestreet.org",
+    "highlightskids.org",
+    "storylineonline.net",
+    "scratch.mit.edu",
+    "code.org",
+    "khanacademy.org",
+    "wikipedia.org"
+  ]
+}

@@ -19,7 +19,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | Workshop app | Not started; the service side works against the real API |
 | Quests | Not started |
 | Packaging, install | Not started; nothing has been installed |
-| youtube.com blocked in the browser | Not started; required |
+| Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser` writes it; not yet applied or checked live on a real kid account |
 | Adding kids and videos | Edit the settings JSON by hand for now; no playlists, channels or "ask for a video" queue yet |
 | Transcripts and flags for parents | Written to `/var/lib/kidsomarchy/transcripts/`; no viewer yet |
 
@@ -43,6 +43,13 @@ kidsctl set workshop.daily_budget_usd 1.00 --kid jamie
 kidsctl set workshop.hours 15:00-19:00
 kidsctl set workshop.effort high
 kidsctl set workshop.refusal_fallback false
+
+kidsctl browser groups                           # what can be blocked
+kidsctl set browser.block_groups youtube,youtube-mirrors,feeds
+kidsctl set browser.mode allowlist --kid jamie    # only approved sites
+kidsctl set browser.allow nasa.gov,ducksters.com --kid jamie
+sudo kidsctl browser apply                       # write the Chromium policies
+kidsctl browser status
 ```
 
 Settings live in `/etc/kidsomarchy/settings.json`
