@@ -29,7 +29,9 @@ int main(int argc, char *argv[]) {
     QCommandLineOption state("state", "State directory.", "path", "/var/lib/kidsomarchy");
     QCommandLineOption keyFile("key-file", "File holding the Anthropic API key.", "path");
     QCommandLineOption apiBase("api-base", "API base URL (tests point this at a fake).", "url", "https://api.anthropic.com");
-    cli.addOptions({dev, devKid, settings, models, socket, state, keyFile, apiBase});
+    QCommandLineOption maxTokens("max-tokens", "In --dev, lower max_tokens to test cut-off replies.", "n");
+    QCommandLineOption logApi("log-api", "In --dev, log each response's stop_reason and usage.");
+    cli.addOptions({dev, devKid, settings, models, socket, state, keyFile, apiBase, maxTokens, logApi});
     cli.process(app);
 
     ServerConfig config;
@@ -43,6 +45,8 @@ int main(int argc, char *argv[]) {
         const auto runtime = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
         if (!cli.isSet(socket)) config.socketPath = runtime + "/kidsomarchy-dev.sock";
         if (!cli.isSet(state)) config.stateDir = "dev-state";
+        if (cli.isSet(maxTokens)) config.maxTokens = qBound(256, cli.value(maxTokens).toInt(), 16000);
+        config.logApi = cli.isSet(logApi);
         if (cli.isSet(devKid)) {
             config.devUid = getuid();
             config.devKid = cli.value(devKid);

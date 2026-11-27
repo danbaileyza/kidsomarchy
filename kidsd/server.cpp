@@ -187,6 +187,7 @@ void Server::workshopTurn(const QString &kid, const QJsonObject &request, Respon
     if (!session) {
         const auto *k = m_settings.kid(kid);
         session = std::make_shared<WorkshopSession>(k->name, k->age);
+        session->maxTokens = m_config.maxTokens;
     }
 
     if (op == "workshop.say" && session->historyChars() > kMaxHistoryChars)
@@ -224,6 +225,10 @@ void Server::runWorkshop(const QString &kid, const QString &key, int round, Resp
             qWarning().noquote() << "kidsd: API error for" << kid << reply.error;
             return finish(error("upstream", "Something went wrong. Try again in a minute."));
         }
+        if (m_config.logApi)
+            qInfo().noquote() << "kidsd: api" << reply.body.value("model").toString()
+                              << reply.body.value("stop_reason").toString()
+                              << QJsonDocument(reply.body.value("usage").toObject()).toJson(QJsonDocument::Compact);
         m_ledger.add(kid, m_models.cost(reply.body.value("usage").toObject(), reply.body.value("model").toString()));
 
         const auto result = session->applyResponse(reply.body);

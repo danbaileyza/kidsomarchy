@@ -131,7 +131,7 @@ bool WorkshopSession::addToolResults(const QJsonArray &results, QString *error) 
 QJsonObject WorkshopSession::buildRequest(const WorkshopSettings &settings, const ModelInfo &model) const {
     QJsonObject body{
         {"model", model.id},
-        {"max_tokens", 16000},
+        {"max_tokens", maxTokens},
         {"system", QJsonArray{QJsonObject{{"type", "text"}, {"text", systemPrompt()}}}},
         {"tools", tools()},
         {"messages", m_messages},

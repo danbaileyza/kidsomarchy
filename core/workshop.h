@@ -63,6 +63,9 @@ public:
 private:
     QString m_kidName;
     int m_age;
+public:
+    int maxTokens = 16000; // lowered only by kidsd --dev --max-tokens
+private:
     QJsonArray m_messages;
     QSet<QString> m_pendingClient;
     QJsonArray m_daemonResults; // results for the daemon's own tools, sent with the client's

@@ -26,6 +26,8 @@ struct ServerConfig {
     QString apiBase = QStringLiteral("https://api.anthropic.com");
     qint64 devUid = -1;
     QString devKid;
+    int maxTokens = 16000;
+    bool logApi = false; // --dev only: log stop_reason and usage of each response
 };
 
 // kidsd: answers kids' apps on a local socket. It knows who each caller is
