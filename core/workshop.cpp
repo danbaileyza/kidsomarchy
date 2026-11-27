@@ -82,16 +82,26 @@ qsizetype WorkshopSession::historyChars() const {
 }
 
 bool WorkshopSession::addKidText(const QString &text, QString *error) {
-    if (awaitingToolResults()) {
-        if (error) *error = "tool results are still outstanding";
-        return false;
-    }
     const auto trimmed = text.trimmed();
     if (trimmed.isEmpty() || trimmed.size() > maxKidText) {
         if (error) *error = QStringLiteral("a message must be 1 to %1 characters").arg(maxKidText);
         return false;
     }
-    m_messages.append(userMessage({QJsonObject{{"type", "text"}, {"text", trimmed}}}));
+    // Tool calls can still be open when sending their results failed and the
+    // app moved on (the kid typed something new, switched projects, or the
+    // app restarted). The API needs a result for every call, so close them
+    // as unknown in the same message, ahead of the kid's words.
+    QJsonArray content = m_daemonResults;
+    auto open = m_pendingClient.values();
+    open.sort();
+    for (const auto &id : open)
+        content.append(QJsonObject{{"type", "tool_result"}, {"tool_use_id", id}, {"is_error", true},
+                                   {"content", "The result of this step was lost, so it may or may not have happened. "
+                                               "Check with list_files or read_file before relying on it."}});
+    content.append(QJsonObject{{"type", "text"}, {"text", trimmed}});
+    m_messages.append(userMessage(content));
+    m_pendingClient.clear();
+    m_daemonResults = {};
     return true;
 }
 

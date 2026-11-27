@@ -23,6 +23,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString previewUrl READ previewUrl NOTIFY previewChanged)
     Q_PROPERTY(double energy READ energy NOTIFY changed) // share of today's budget left, 0..1
+    Q_PROPERTY(bool canRetry READ canRetry NOTIFY changed)
 
 public:
     Backend(QString socketPath, qint64 serverUid, QString workshopRoot, PreviewGuard *guard, QObject *parent = nullptr);
@@ -38,12 +39,16 @@ public:
     bool busy() const { return m_busy; }
     QString previewUrl() const { return m_previewUrl; }
     double energy() const { return m_energy; }
+    bool canRetry() const { return !m_retryResults.isEmpty(); }
 
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void newProject(const QString &name = {});
     Q_INVOKABLE void openProject(const QString &name);
     Q_INVOKABLE void say(const QString &text);
     Q_INVOKABLE void freshChat();
+    // Sends the last batch of tool results again, after sending it failed.
+    // The tools aren't run twice: the files are already written.
+    Q_INVOKABLE void retry();
     Q_INVOKABLE bool allowNavigation(const QUrl &url) const;
     Q_INVOKABLE QString lockdownScript() const;
     Q_INVOKABLE bool saveWindow(QObject *window, const QString &path) const; // development checks
@@ -59,7 +64,8 @@ signals:
 private:
     void send(QJsonObject message, std::function<void(const QJsonObject &)> done);
     void onReply(const QJsonObject &reply);
-    void handleWorkshop(const QJsonObject &reply);
+    void handleWorkshop(const QJsonObject &reply, const QString &project, const QJsonArray &sent);
+    void sendResults(const QJsonArray &results);
     void addMessage(const QString &role, const QString &text);
     void loadProjects();
     void setPreview(const QString &path);
@@ -82,4 +88,5 @@ private:
     QString m_previewUrl;
     int m_previewToken = 0;
     double m_energy = 1;
+    QJsonArray m_retryResults; // for m_project
 };

@@ -288,6 +288,26 @@ Not fixed:
   overlays, the input-less view, the pause cover and the end handling.
 - Open projects keep a kid's name and age from when they started, until reset.
 
+## Second review (2026-11-27)
+
+Pi (Codex `gpt-5.6-sol`, high thinking, read-only) reviewed `041e8db..4351f94`:
+the Kids TV hiding and trust checks, `kidsctl browser` and `transcripts`, and
+the Workshop app. `agy` couldn't run (its sign-in had expired), so this one
+wasn't Gemini. Fixed, each with a test:
+
+- When sending tool results failed, the app dropped them, and kidsd refused
+  anything else until they came, so only a fresh chat helped. The app now
+  keeps the batch and offers "Try again", which resends it without running
+  the tools twice. If the kid types instead, switches projects or restarts the
+  app, kidsd closes the open calls as lost in the same message as the kid's
+  words.
+- A browser list setting written as a string (`"block_groups": "youtube"`)
+  counted as an empty list and blocked nothing. List settings must now be
+  lists of strings, or the settings are refused.
+- "Fresh chat" said it had reset even when kidsd answered "busy", and a late
+  reply could clear another project's chat. It now checks the answer and the
+  project.
+
 ## Running it in development
 
 Nothing needs root, and nothing touches the real API:

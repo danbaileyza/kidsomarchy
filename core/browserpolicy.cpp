@@ -8,6 +8,19 @@
 
 namespace {
 
+// A list setting must be an array of strings. Anything else is refused, so a
+// typo like "block_groups": "youtube" can't quietly become "block nothing".
+bool stringList(const QJsonValue &value, QStringList *out) {
+    if (!value.isArray()) return false;
+    QStringList list;
+    for (const auto &v : value.toArray()) {
+        if (!v.isString()) return false;
+        list << v.toString();
+    }
+    *out = list;
+    return true;
+}
+
 QStringList strings(const QJsonValue &value) {
     QStringList out;
     for (const auto &v : value.toArray()) out << v.toString();
@@ -36,9 +49,11 @@ bool BrowserSettings::parse(const QJsonObject &o, BrowserSettings &result, QStri
         if (mode != "blocklist" && mode != "allowlist") return fail(error, "browser.mode must be blocklist or allowlist");
         out.mode = mode;
     }
-    if (o.contains("block_groups")) out.blockGroups = strings(o.value("block_groups"));
-    if (o.contains("extra_block")) out.extraBlock = strings(o.value("extra_block"));
-    if (o.contains("allow")) out.allow = strings(o.value("allow"));
+    for (const auto &[name, list] : {std::pair{"block_groups", &out.blockGroups}, std::pair{"extra_block", &out.extraBlock},
+                                     std::pair{"allow", &out.allow}}) {
+        if (o.contains(name) && !stringList(o.value(name), list))
+            return fail(error, QStringLiteral("browser.%1 must be a list of names").arg(name));
+    }
     for (const auto &host : out.extraBlock + out.allow)
         if (!validHost(host)) return fail(error, QStringLiteral("'%1' is not a plain site name like example.org").arg(host));
     result = out;

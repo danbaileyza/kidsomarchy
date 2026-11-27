@@ -249,7 +249,6 @@ private slots:
         QCOMPARE(r.outcome, WorkshopSession::Outcome::ToolCalls);
         QCOMPARE(r.toolCalls.size(), 2);
         QString error;
-        QVERIFY(!w.addKidText("hello?", &error));
         QVERIFY(!w.addToolResults(QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "ok"}}}, &error));
         QVERIFY(!w.addToolResults(QJsonArray{QJsonObject{{"tool_use_id", "t1"}, {"content", "ok"}},
                                              QJsonObject{{"tool_use_id", "evil"}, {"content", "ok"}}}, &error));
@@ -257,6 +256,26 @@ private slots:
                                             QJsonObject{{"tool_use_id", "t2"}, {"content", "shown"}}}, &error));
         QCOMPARE(w.messages().size(), 3);
         QCOMPARE(w.messages().last().toObject().value("content").toArray().size(), 2);
+    }
+
+    void kidTextClosesLostToolCalls() {
+        // Review finding: if sending tool results failed and the app moved
+        // on, the chat was stuck until a fresh chat. Now the kid's next
+        // message closes the open calls as lost, in the same turn.
+        WorkshopSession w("Sam", 9);
+        QVERIFY(w.addKidText("make a maze", nullptr));
+        w.applyResponse(parse(R"({"stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t2", "name": "show_preview", "input": {"path": "index.html"}},
+            {"type": "tool_use", "id": "t1", "name": "write_file", "input": {"path": "index.html", "content": "x"}}]})"));
+        QVERIFY(w.awaitingToolResults());
+        QVERIFY(w.addKidText("hello?", nullptr));
+        QVERIFY(!w.awaitingToolResults());
+        const auto content = w.messages().last().toObject().value("content").toArray();
+        QCOMPARE(content.size(), 3);
+        QCOMPARE(content[0].toObject().value("tool_use_id").toString(), QStringLiteral("t1"));
+        QVERIFY(content[0].toObject().value("is_error").toBool());
+        QCOMPARE(content[1].toObject().value("tool_use_id").toString(), QStringLiteral("t2"));
+        QCOMPARE(content[2].toObject().value("text").toString(), QStringLiteral("hello?"));
     }
 
     void flagToolIsAnsweredByDaemon() {
@@ -396,6 +415,15 @@ private slots:
         const auto in7 = parse(R"({"extra_block": ["*"]})");
 
         QVERIFY(!BrowserSettings::parse(in7, s, &error));
+        // Review finding: a list given as one string used to count as an
+        // empty list, which blocked nothing.
+        BrowserSettings before = s;
+        QVERIFY(!BrowserSettings::parse(parse(R"({"block_groups": "youtube"})"), s, &error));
+        QVERIFY(error.contains("block_groups"));
+        QCOMPARE(s.blockGroups, before.blockGroups);
+        QVERIFY(!BrowserSettings::parse(parse(R"({"block_groups": ["youtube", 7]})"), s, &error));
+        QVERIFY(!BrowserSettings::parse(parse(R"({"allow": {"nasa.gov": true}})"), s, &error));
+        QVERIFY(!BrowserSettings::parse(parse(R"({"extra_block": null})"), s, &error));
         QVERIFY(!BrowserSettings::validHost("nasa.gov\n"));
         QVERIFY(BrowserSettings::validHost("nasa.gov"));
         const auto in8 = parse(R"({"block_groups": ["nope"]})");

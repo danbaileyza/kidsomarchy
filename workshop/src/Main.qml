@@ -209,6 +209,15 @@ ApplicationWindow {
             }
 
             Button {
+                visible: backend.canRetry
+                text: qsTr("Try again")
+                highlighted: true
+                font.pixelSize: window.textSize
+                enabled: !backend.busy
+                onClicked: backend.retry()
+            }
+
+            Button {
                 text: qsTr("Fresh chat")
                 flat: true
                 enabled: backend.project !== "" && !backend.busy

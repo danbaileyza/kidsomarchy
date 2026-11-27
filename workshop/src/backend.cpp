@@ -114,6 +114,9 @@ void Backend::openProject(const QString &name) {
     if (!ProjectFiles::validProject(name) || m_busy) return;
     m_project = name;
     m_messages.clear();
+    // A failed batch belongs to the project it came from; if the kid comes
+    // back and types, kidsd closes those tool calls itself.
+    m_retryResults = {};
     m_guard->setProject(name);
     ProjectFiles files(m_root, name);
     QString error;
@@ -125,7 +128,17 @@ void Backend::openProject(const QString &name) {
 
 void Backend::freshChat() {
     if (m_project.isEmpty() || m_busy) return;
-    send({{"op", "workshop.reset"}, {"project", m_project}}, [this](const QJsonObject &) {
+    m_busy = true;
+    emit changed();
+    const auto project = m_project;
+    send({{"op", "workshop.reset"}, {"project", project}}, [this, project](const QJsonObject &r) {
+        m_busy = false;
+        if (project != m_project) return emit changed();
+        if (!r.value("ok").toBool()) {
+            addMessage("note", tr("Workshop is still busy. Try again in a moment."));
+            return emit changed();
+        }
+        m_retryResults = {};
         m_messages.clear();
         addMessage("note", tr("Fresh chat! Your files are still here."));
     });
@@ -140,21 +153,49 @@ void Backend::addMessage(const QString &role, const QString &text) {
 void Backend::say(const QString &text) {
     if (m_project.isEmpty() || m_busy || text.trimmed().isEmpty()) return;
     addMessage("kid", text.trimmed());
+    m_retryResults = {}; // kidsd closes the unsent tool calls before this message
     m_busy = true;
     emit changed();
-    send({{"op", "workshop.say"}, {"project", m_project}, {"text", text.trimmed()}},
-         [this](const QJsonObject &r) { handleWorkshop(r); });
+    const auto project = m_project;
+    send({{"op", "workshop.say"}, {"project", project}, {"text", text.trimmed()}},
+         [this, project](const QJsonObject &r) { handleWorkshop(r, project, {}); });
 }
 
-void Backend::handleWorkshop(const QJsonObject &r) {
+void Backend::retry() {
+    if (m_busy || m_retryResults.isEmpty()) return;
+    const auto results = m_retryResults;
+    m_retryResults = {};
+    m_busy = true;
+    emit changed();
+    sendResults(results);
+}
+
+void Backend::sendResults(const QJsonArray &results) {
+    const auto project = m_project;
+    send({{"op", "workshop.tool_results"}, {"project", project}, {"results", results}},
+         [this, project, results](const QJsonObject &next) { handleWorkshop(next, project, results); });
+}
+
+void Backend::handleWorkshop(const QJsonObject &r, const QString &project, const QJsonArray &sent) {
     const double budget = r.value("daily_budget_usd").toDouble();
     if (budget > 0) m_energy = qBound(0.0, 1.0 - r.value("spent_today_usd").toDouble() / budget, 1.0);
+    // Projects can't be switched while busy, but be sure a late reply never
+    // lands in another project's chat or files.
+    if (project != m_project) {
+        m_busy = false;
+        return emit changed();
+    }
 
     if (!r.value("ok").toBool()) {
         m_busy = false;
+        const auto code = r.value("error").toString();
         const auto text = r.value("text").toString();
         addMessage("note", text.isEmpty() ? tr("Something went wrong. Try again in a minute.") : text);
-        if (r.value("error").toString() == "over_budget") m_energy = 0;
+        if (code == "over_budget") m_energy = 0;
+        // kidsd put the conversation back to just before these results, so
+        // the same batch can go again. Not when kidsd refused the batch
+        // itself, or no longer has the conversation.
+        if (!sent.isEmpty() && code != "bad_request" && code != "reset" && code != "project_full") m_retryResults = sent;
         emit changed();
         return;
     }
@@ -183,8 +224,7 @@ void Backend::handleWorkshop(const QJsonObject &r) {
     if (!show.isEmpty()) setPreview(show);
     else if (!m_previewUrl.isEmpty()) setPreview(QUrl(m_previewUrl).path().mid(1)); // reload after edits
 
-    send({{"op", "workshop.tool_results"}, {"project", m_project}, {"results", results}},
-         [this](const QJsonObject &next) { handleWorkshop(next); });
+    sendResults(results);
 }
 
 QJsonObject Backend::runTool(const QString &root, const QString &project, const QJsonObject &call, QString *showPath) {

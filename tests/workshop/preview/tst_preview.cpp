@@ -9,6 +9,9 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <unistd.h>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <QtWebEngineCore/QWebEnginePage>
@@ -42,6 +45,36 @@ protected:
     }
 };
 
+// Stands in for kidsd: answers each request with what `answer` returns, and
+// keeps every request it saw.
+class FakeDaemon : public QObject {
+public:
+    QList<QJsonObject> requests;
+    std::function<QJsonObject(const QJsonObject &)> answer;
+    QLocalServer server;
+    bool start(const QString &path) {
+        connect(&server, &QLocalServer::newConnection, this, [this] {
+            auto *s = server.nextPendingConnection();
+            connect(s, &QLocalSocket::readyRead, this, [this, s] {
+                while (s->canReadLine()) {
+                    const auto r = QJsonDocument::fromJson(s->readLine()).object();
+                    requests << r;
+                    auto reply = r.value("op").toString() == "hello"
+                        ? QJsonObject{{"ok", true}, {"name", "Sam"}, {"age", 9},
+                                      {"workshop", QJsonObject{{"enabled", true}, {"daily_budget_usd", 1}}}}
+                        : answer(r);
+                    reply.insert("id", r.value("id"));
+                    s->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+                }
+            });
+        });
+        return server.listen(path);
+    }
+    int count(const QString &op) const {
+        return int(std::count_if(requests.cbegin(), requests.cend(), [&](const QJsonObject &r) { return r.value("op").toString() == op; }));
+    }
+};
+
 class PreviewTests : public QObject {
     Q_OBJECT
 
@@ -70,6 +103,65 @@ private slots:
         QVERIFY(!run(R"({"id": "h", "name": "write_file", "input": {"path": "big.js", "content": ")"
                      + QByteArray(70000, 'x') + R"("}})").value("is_error").toBool());
         QVERIFY(run(R"({"id": "i", "name": "read_file", "input": {"path": "big.js"}})").value("is_error").toBool());
+    }
+
+    void appRetriesFailedResults() {
+        // Review finding: when sending tool results failed, the app dropped
+        // them, and kidsd refused anything else until they came.
+        QTemporaryDir tmp;
+        FakeDaemon daemon;
+        int resultsSeen = 0;
+        daemon.answer = [&](const QJsonObject &r) -> QJsonObject {
+            const auto op = r.value("op").toString();
+            if (op == "workshop.say") {
+                const QJsonObject call{{"id", "t1"}, {"name", "write_file"},
+                                       {"input", QJsonObject{{"path", "index.html"}, {"content", "hi"}}}};
+                return {{"ok", true}, {"outcome", "tool_calls"}, {"text", "Building!"}, {"tool_calls", QJsonArray{call}}};
+            }
+            if (op == "workshop.tool_results" && resultsSeen++ == 0)
+                return {{"ok", false}, {"error", "upstream"}, {"text", "Something went wrong."}};
+            return {{"ok", true}, {"outcome", "reply"}, {"text", "Done!"}};
+        };
+        QVERIFY(daemon.start(tmp.filePath("d.sock")));
+        PreviewGuard guard;
+        Backend backend(tmp.filePath("d.sock"), getuid(), tmp.filePath("Workshop"), &guard);
+        QVERIFY(QTest::qWaitFor([&] { return backend.status() == "ready"; }, 3000));
+        backend.newProject("game");
+        backend.say("make a game");
+        QVERIFY(QTest::qWaitFor([&] { return !backend.busy(); }, 3000));
+        QVERIFY(backend.canRetry());
+        QFile::remove(tmp.filePath("Workshop/game/index.html"));
+        backend.retry();
+        QVERIFY(QTest::qWaitFor([&] { return !backend.busy(); }, 3000));
+        QVERIFY(!backend.canRetry());
+        QCOMPARE(daemon.count("workshop.tool_results"), 2);
+        // The same batch went again, and the tool didn't run twice.
+        const auto first = daemon.requests[2].value("results");
+        QCOMPARE(daemon.requests.last().value("results"), first);
+        QVERIFY(!QFile::exists(tmp.filePath("Workshop/game/index.html")));
+        QCOMPARE(backend.messages().last().toMap().value("text").toString(), QStringLiteral("Done!"));
+    }
+
+    void freshChatChecksTheReply() {
+        QTemporaryDir tmp;
+        FakeDaemon daemon;
+        bool busy = true;
+        daemon.answer = [&](const QJsonObject &) -> QJsonObject {
+            return busy ? QJsonObject{{"ok", false}, {"error", "busy"}} : QJsonObject{{"ok", true}};
+        };
+        QVERIFY(daemon.start(tmp.filePath("d.sock")));
+        PreviewGuard guard;
+        Backend backend(tmp.filePath("d.sock"), getuid(), tmp.filePath("Workshop"), &guard);
+        QVERIFY(QTest::qWaitFor([&] { return backend.status() == "ready"; }, 3000));
+        backend.newProject("game");
+        backend.freshChat();
+        QVERIFY(backend.busy());
+        QVERIFY(QTest::qWaitFor([&] { return !backend.busy(); }, 3000));
+        QVERIFY(!backend.messages().last().toMap().value("text").toString().contains("Fresh chat"));
+        busy = false;
+        backend.freshChat();
+        QVERIFY(QTest::qWaitFor([&] { return !backend.busy(); }, 3000));
+        QVERIFY(backend.messages().last().toMap().value("text").toString().contains("Fresh chat"));
     }
 
     void hostilePageStaysInside() {
