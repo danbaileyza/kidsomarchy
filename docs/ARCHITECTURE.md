@@ -207,10 +207,12 @@ each kid:
   yt-dlp (which downloads YouTube) and whatsapp-slim are blocked. Their ids
   come from the public key in each manifest and match a real profile.
 
-**Not yet checked live:** that a parent's Chromium, which can't read a kid's
-0640 file, skips it quietly and keeps working; and that the policy loads in a
-real kid account. Both need root and a kid account. Repo A checked the second
-part in a VM.
+**Checked live on 2026-11-27** (Chromium 158, Omarchy 4.5): with a root-only
+0640 policy blocking example.com in the managed folder, the parent's Chromium
+still opened example.com, so it skips a policy file it can't read.
+
+**Not yet checked live:** that the policy loads in a real kid account. That
+needs a kid account. Repo A checked the same arrangement in a VM.
 
 **Not covered:** Firefox or Zen if installed (`kidsctl browser status` warns),
 and browsers a kid could install without root (Flatpak `--user`, an AppImage).
