@@ -199,7 +199,9 @@ void Backend::handleWorkshop(const QJsonObject &r, const QString &project, const
         emit changed();
         return;
     }
-    addMessage("workshop", r.value("text").toString());
+    // The chat shows plain text. The prompt asks for no Markdown, but bold
+    // markers still slip through sometimes; drop them rather than show them.
+    addMessage("workshop", r.value("text").toString().remove(QStringLiteral("**")));
 
     if (r.value("outcome").toString() != "tool_calls") {
         m_busy = false;
