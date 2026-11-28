@@ -245,12 +245,33 @@ needs a kid account. Repo A checked the same arrangement in a VM.
 
 **Not covered:** Firefox or Zen if installed (`kidsctl browser status` warns),
 browsers a kid could install without root (Flatpak `--user`, an AppImage),
-and **`mpv` and `yt-dlp`, which Omarchy installs**: from a terminal,
-`mpv <youtube link>` plays any video. They need to be unavailable to kids'
-accounts (for example owned by a parents' group, mode 0750, re-applied after
-updates by a pacman hook), which needs root; not built yet.
+and a copy of `yt-dlp` a kid downloads themselves (see below).
 Blocking those needs something below the browser, such as per-account DNS or
 firewall rules; that's later work.
+
+## Terminal video players
+
+Omarchy installs `mpv` and `yt-dlp`. From a terminal, `mpv <youtube link>`
+plays any video, around both Kids TV and the browser policy: mpv hands the
+link to yt-dlp, which finds the video stream.
+
+`sudo kidsctl programs apply` gives `/usr/bin/yt-dlp` (and `youtube-dl`, if
+installed) a "no access" ACL entry for each kid's account. Read is denied as
+well as run, because yt-dlp is a Python zip app and `python3 /usr/bin/yt-dlp`
+would otherwise still work. Nothing changes for other accounts.
+`kidsctl programs status` lists who is blocked and exits non-zero if a kid
+isn't. Upgrading the package replaces the file and drops the entry, so
+`pacman/kidsomarchy-programs.hook` runs `kidsctl programs apply` after every
+install or upgrade of it.
+
+`mpv` stays usable: kids can still play local videos, and without yt-dlp mpv
+can't open a YouTube page.
+
+**Not covered:** a kid who downloads yt-dlp themselves (it's one file) or
+installs it with `pip --user`. Closing that needs something below the
+programs, such as per-account DNS or firewall rules, and Kids TV, which runs
+as the kid, still needs YouTube's video servers. For a 7- or 9-year-old, not
+giving them a terminal at all is the stronger step.
 
 ## Independent review (2026-11-27)
 

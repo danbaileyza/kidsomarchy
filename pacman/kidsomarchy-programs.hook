@@ -1,0 +1,13 @@
+# Package upgrades replace yt-dlp and drop the ACL that blocks it for the
+# kids' accounts, so block it again after every install or upgrade of it.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = usr/bin/yt-dlp
+Target = usr/bin/youtube-dl
+
+[Action]
+Description = Blocking YouTube downloaders for kids' accounts...
+When = PostTransaction
+Exec = /usr/bin/kidsctl programs apply

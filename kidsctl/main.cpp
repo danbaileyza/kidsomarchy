@@ -12,6 +12,7 @@
 // upstream Omarchy's `omarchy-parent` command).
 
 #include "browser.h"
+#include "programs.h"
 #include "models.h"
 #include "settings.h"
 
@@ -77,12 +78,13 @@ int main(int argc, char *argv[]) {
     QCommandLineOption modelsPath("models", "Model catalog.", "path", "/usr/share/kidsomarchy/models.json");
     QCommandLineOption browserData("browser-data", "Browser policy data.", "path", "/usr/share/kidsomarchy/browser-policy.json");
     QCommandLineOption policyDir("policy-dir", "Write browser policies here instead of /etc (for testing).", "dir");
-    QCommandLineOption dryRun("dry-run", "Show what browser apply would do.");
+    QCommandLineOption dryRun("dry-run", "Show what browser apply or programs apply would do.");
+    QCommandLineOption programRoot("program-root", "programs: look for the programs under this folder (for testing).", "dir");
     QCommandLineOption stateDir("state", "kidsd state directory.", "dir", "/var/lib/kidsomarchy");
     QCommandLineOption days("days", "transcripts: how many days back (default 1, today).", "n", "1");
     QCommandLineOption flagsOnly("flags", "transcripts: only what Workshop flagged for a grown-up, and refusals.");
-    cli.addOptions({kid, settingsPath, modelsPath, browserData, policyDir, dryRun, stateDir, days, flagsOnly});
-    cli.addPositionalArgument("command", "models | show | set KEY VALUE | browser groups|render|apply|status");
+    cli.addOptions({kid, settingsPath, modelsPath, browserData, policyDir, dryRun, programRoot, stateDir, days, flagsOnly});
+    cli.addPositionalArgument("command", "models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | transcripts");
     cli.process(app);
 
     const auto args = cli.positionalArguments();
@@ -142,6 +144,8 @@ int main(int argc, char *argv[]) {
 
     BrowserPolicy browser;
     if (!browser.load(cli.value(browserData), &error)) return fail(error);
+
+    if (args[0] == "programs") return programsCommand(args, settings, cli.value(programRoot), cli.isSet(dryRun));
 
     if (args[0] == "browser")
         return browserCommand(args, settings, browser, cli.value(kid), cli.value(policyDir), cli.isSet(dryRun));

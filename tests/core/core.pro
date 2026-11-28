@@ -5,7 +5,8 @@ QT += core network testlib
 QT -= gui
 TARGET = tst_core
 include(../../core.pri)
-INCLUDEPATH += ../../kidsd
+INCLUDEPATH += ../../kidsd ../../kidsctl
 DEFINES += SOURCE_ROOT=\\\"$$clean_path($$PWD/../..)\\\"
-HEADERS += ../../kidsd/server.h
-SOURCES += tst_core.cpp ../../kidsd/server.cpp
+HEADERS += ../../kidsd/server.h ../../kidsctl/programs.h
+SOURCES += tst_core.cpp ../../kidsd/server.cpp ../../kidsctl/programs.cpp
+LIBS += -lacl

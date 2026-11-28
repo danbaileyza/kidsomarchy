@@ -7,6 +7,7 @@
 #include "ledger.h"
 #include "models.h"
 #include "server.h"
+#include "programs.h"
 #include "settings.h"
 #include "workshop.h"
 
@@ -517,6 +518,35 @@ private slots:
         QVERIFY(log.open(QIODevice::ReadOnly));
         // kid, workshop, tool_results, workshop
         QCOMPARE(log.readAll().count('\n'), 4);
+    }
+
+    void programsDeniedPerKid() {
+        // yt-dlp must be unreadable as well as unrunnable for a kid, since
+        // it's a Python zip app. These uids needn't exist for an ACL entry.
+        QTemporaryDir dir;
+        const auto path = dir.filePath("yt-dlp");
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/usr/bin/env python3\n");
+        f.close();
+        QVERIFY(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup
+                                 | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther));
+        QString error;
+        QVERIFY2(denyUsers(path, {60001, 60002}, &error), qPrintable(error));
+        auto denied = deniedUsers(path, &error);
+        std::sort(denied.begin(), denied.end());
+        QCOMPARE(denied, (QList<uid_t>{60001, 60002}));
+        // Everyone else keeps the usual 0755.
+        const auto groupOther = QFile::ReadOther | QFile::ExeOther | QFile::ReadGroup | QFile::ExeGroup;
+        QCOMPARE(QFileInfo(path).permissions() & groupOther, groupOther);
+        // A kid removed from the settings gets access back.
+        QVERIFY2(denyUsers(path, {60002}, &error), qPrintable(error));
+        QCOMPARE(deniedUsers(path, &error), (QList<uid_t>{60002}));
+        QVERIFY2(denyUsers(path, {}, &error), qPrintable(error));
+        QVERIFY(deniedUsers(path, &error).isEmpty());
+        // A symlink isn't followed.
+        QVERIFY(QFile::link(path, dir.filePath("link")));
+        QVERIFY(!denyUsers(dir.filePath("link"), {60001}, &error));
     }
 
     void daemonUndoesFailedCalls() {
