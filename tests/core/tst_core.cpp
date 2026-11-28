@@ -490,6 +490,7 @@ private slots:
         const auto hello = call({{"op", "hello"}});
         QCOMPARE(hello.value("kid").toString(), QStringLiteral("jamie"));
         QVERIFY(hello.value("workshop").toObject().value("available").toBool());
+        QCOMPARE(hello.value("workshop").toObject().value("blocked").toString(), QString());
 
         QCOMPARE(call({{"op", "tv.shelf"}}).value("videos").toArray().size(), 1);
 

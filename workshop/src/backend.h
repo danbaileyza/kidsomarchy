@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QLocalSocket>
 #include <QObject>
+#include <QTimer>
 #include <QVariantList>
 #include <functional>
 
@@ -24,13 +25,15 @@ class Backend : public QObject {
     Q_PROPERTY(QString previewUrl READ previewUrl NOTIFY previewChanged)
     Q_PROPERTY(double energy READ energy NOTIFY changed) // share of today's budget left, 0..1
     Q_PROPERTY(bool canRetry READ canRetry NOTIFY changed)
+    Q_PROPERTY(QString opens READ opens NOTIFY changed) // when Workshop opens each day, HH:mm
 
 public:
     Backend(QString socketPath, qint64 serverUid, QString workshopRoot, PreviewGuard *guard, QObject *parent = nullptr);
 
     static qint64 serviceUid();
 
-    QString status() const { return m_status; } // loading | ready | no_daemon | not_a_kid | untrusted | error
+    // loading | ready | closed | used_up | disabled | not_configured | no_daemon | not_a_kid | untrusted | error
+    QString status() const { return m_status; }
     QString kidName() const { return m_kidName; }
     int age() const { return m_age; }
     QStringList projects() const { return m_projects; }
@@ -39,6 +42,7 @@ public:
     bool busy() const { return m_busy; }
     QString previewUrl() const { return m_previewUrl; }
     double energy() const { return m_energy; }
+    QString opens() const { return m_opens; }
     bool canRetry() const { return !m_retryResults.isEmpty(); }
 
     Q_INVOKABLE void refresh();
@@ -68,6 +72,7 @@ private:
     void sendResults(const QJsonArray &results);
     void addMessage(const QString &role, const QString &text);
     void loadProjects();
+    void applyAvailability(const QJsonObject &workshop);
     void setPreview(const QString &path);
 
     QString m_socketPath;
@@ -89,4 +94,6 @@ private:
     int m_previewToken = 0;
     double m_energy = 1;
     QJsonArray m_retryResults; // for m_project
+    QString m_opens;
+    QTimer m_recheck;
 };

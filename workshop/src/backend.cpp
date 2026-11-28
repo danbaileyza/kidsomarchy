@@ -47,14 +47,23 @@ Backend::Backend(QString socketPath, qint64 serverUid, QString workshopRoot, Pre
             } else {
                 m_kidName = r.value("name").toString();
                 m_age = r.value("age").toInt();
-                const auto ws = r.value("workshop").toObject();
-                const double budget = ws.value("daily_budget_usd").toDouble();
-                m_energy = budget > 0 ? qBound(0.0, 1.0 - ws.value("spent_today_usd").toDouble() / budget, 1.0) : 0;
-                m_status = !ws.value("enabled").toBool() ? "disabled" : "ready";
+                applyAvailability(r.value("workshop").toObject());
             }
             emit changed();
         });
     });
+    // Opening hours and the budget change while the app is open, so ask
+    // again every minute; the status then says "closed" before the kid types.
+    m_recheck.setInterval(60 * 1000);
+    connect(&m_recheck, &QTimer::timeout, this, [this] {
+        if (m_busy || m_socket.state() != QLocalSocket::ConnectedState || m_status == "untrusted") return;
+        send({{"op", "hello"}}, [this](const QJsonObject &r) {
+            if (!r.value("ok").toBool() || m_busy) return;
+            applyAvailability(r.value("workshop").toObject());
+            emit changed();
+        });
+    });
+    m_recheck.start();
     connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] {
         if (m_status == "not_a_kid" || m_status == "untrusted") return;
         m_status = "no_daemon";
@@ -66,6 +75,18 @@ Backend::Backend(QString socketPath, qint64 serverUid, QString workshopRoot, Pre
     });
     loadProjects();
     refresh();
+}
+
+void Backend::applyAvailability(const QJsonObject &ws) {
+    const double budget = ws.value("daily_budget_usd").toDouble();
+    m_energy = budget > 0 ? qBound(0.0, 1.0 - ws.value("spent_today_usd").toDouble() / budget, 1.0) : 0;
+    m_opens = ws.value("opens").toString();
+    const auto blocked = ws.value("blocked").toString();
+    m_status = !ws.value("enabled").toBool() || blocked == "disabled" ? "disabled"
+             : blocked == "outside_hours" ? "closed"
+             : blocked == "over_budget" ? "used_up"
+             : blocked == "not_configured" ? "not_configured"
+             : "ready";
 }
 
 void Backend::refresh() {

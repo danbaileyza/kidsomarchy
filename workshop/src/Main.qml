@@ -25,6 +25,11 @@ ApplicationWindow {
         : backend.status === "not_a_kid" ? qsTr("Workshop is for kids' accounts.")
         : backend.status === "untrusted" ? qsTr("Workshop couldn't check the computer's helper. Ask a grown-up.")
         : backend.status === "disabled" ? qsTr("Workshop is turned off right now.")
+        : backend.status === "closed" ? (backend.opens !== "" && backend.opens !== "00:00"
+            ? qsTr("Workshop is closed right now. It opens at %1.").arg(backend.opens)
+            : qsTr("Workshop is closed right now. It opens again later!"))
+        : backend.status === "used_up" ? qsTr("That's all the building for today. Come back tomorrow!")
+        : backend.status === "not_configured" ? qsTr("Workshop isn't set up yet. Ask a grown-up.")
         : backend.status === "error" ? qsTr("Something went wrong. Ask a grown-up.")
         : ""
 

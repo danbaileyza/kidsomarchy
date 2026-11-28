@@ -157,6 +157,9 @@ QJsonObject Server::hello(const QString &kid) const {
         {"age", k->age},
         {"workshop", QJsonObject{{"enabled", ws.enabled},
                                  {"available", workshopBlocked(kid).isEmpty()},
+                                 // Why not, so the app can say so before the kid types.
+                                 {"blocked", workshopBlocked(kid)},
+                                 {"opens", ws.start.toString("HH:mm")},
                                  {"spent_today_usd", m_ledger.spentToday(kid)},
                                  {"daily_budget_usd", ws.dailyBudgetUsd},
                                  {"model", ws.model}}},

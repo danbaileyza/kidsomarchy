@@ -51,6 +51,7 @@ class FakeDaemon : public QObject {
 public:
     QList<QJsonObject> requests;
     std::function<QJsonObject(const QJsonObject &)> answer;
+    QJsonObject workshop{{"enabled", true}, {"daily_budget_usd", 1}};
     QLocalServer server;
     bool start(const QString &path) {
         connect(&server, &QLocalServer::newConnection, this, [this] {
@@ -61,7 +62,7 @@ public:
                     requests << r;
                     auto reply = r.value("op").toString() == "hello"
                         ? QJsonObject{{"ok", true}, {"name", "Sam"}, {"age", 9},
-                                      {"workshop", QJsonObject{{"enabled", true}, {"daily_budget_usd", 1}}}}
+                                      {"workshop", workshop}}
                         : answer(r);
                     reply.insert("id", r.value("id"));
                     s->write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
@@ -140,6 +141,23 @@ private slots:
         QCOMPARE(daemon.requests.last().value("results"), first);
         QVERIFY(!QFile::exists(tmp.filePath("Workshop/game/index.html")));
         QCOMPARE(backend.messages().last().toMap().value("text").toString(), QStringLiteral("Done!"));
+    }
+
+    void appSaysClosedBeforeTheKidTypes() {
+        QTemporaryDir tmp;
+        FakeDaemon daemon;
+        daemon.workshop = {{"enabled", true}, {"daily_budget_usd", 1}, {"spent_today_usd", 0.25},
+                           {"blocked", "outside_hours"}, {"opens", "15:00"}};
+        QVERIFY(daemon.start(tmp.filePath("d.sock")));
+        PreviewGuard guard;
+        Backend backend(tmp.filePath("d.sock"), getuid(), tmp.filePath("Workshop"), &guard);
+        QVERIFY(QTest::qWaitFor([&] { return backend.status() != "loading"; }, 3000));
+        QCOMPARE(backend.status(), QStringLiteral("closed"));
+        QCOMPARE(backend.opens(), QStringLiteral("15:00"));
+        QCOMPARE(backend.energy(), 0.75);
+        daemon.workshop.insert("blocked", "over_budget");
+        backend.refresh();
+        QVERIFY(QTest::qWaitFor([&] { return backend.status() == "used_up"; }, 3000));
     }
 
     void freshChatChecksTheReply() {
