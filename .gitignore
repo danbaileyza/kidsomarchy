@@ -11,3 +11,4 @@ pkgbuild/src/
 pkgbuild/pkg/
 pkgbuild/*.pkg.tar.*
 pkgbuild/build.log
+/.tmp
