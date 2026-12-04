@@ -41,7 +41,9 @@ QString autologinUser(const QString &root) {
     QString user;
     const QDir dir(root + "/etc/sddm.conf.d");
     QStringList files{root + "/etc/sddm.conf"};
-    for (const auto &f : dir.entryList({"*.conf"}, QDir::Files, QDir::Name)) files << dir.filePath(f);
+    // SDDM reads every file in its conf.d folder, whatever the name ends in:
+    // "autologin.conf.off" still logs someone in.
+    for (const auto &f : dir.entryList(QDir::Files, QDir::Name)) files << dir.filePath(f);
     for (const auto &path : files) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) continue;
@@ -57,7 +59,7 @@ QString autologinUser(const QString &root) {
 
 QString autologinFile(const QString &root) {
     const QDir dir(root + "/etc/sddm.conf.d");
-    for (const auto &f : dir.entryList({"*.conf"}, QDir::Files, QDir::Name)) {
+    for (const auto &f : dir.entryList(QDir::Files, QDir::Name)) {
         QFile file(dir.filePath(f));
         if (file.open(QIODevice::ReadOnly) && file.readAll().contains("[Autologin]")) return "/etc/sddm.conf.d/" + f;
     }
@@ -143,10 +145,12 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
         steps << Step{"Turn off automatic login",
                       QStringLiteral("The laptop opens %1's account by itself when it starts, so a kid would end up "
                                      "in yours. With this off, the login screen asks who's using it, and you'll "
-                                     "type your own password too: make sure it's one the kids don't know. To undo "
-                                     "it, move the file back.").arg(autologin),
+                                     "type your own password too: make sure it's one the kids don't know. The file "
+                                     "has to leave the folder: the login screen reads every file there. To undo it, "
+                                     "move the file back.").arg(autologin),
                       {file.isEmpty() ? "# remove the [Autologin] section from the login screen's settings"
-                                      : "sudo mv " + file + " " + file + ".off"}};
+                                      : "sudo mv " + file + " /etc/" + QFileInfo(file).fileName().section('.', 0, 0)
+                                            + "-sddm.conf.off   # out of the folder: renaming it isn't enough"}};
     }
 
     // 5. The service.
