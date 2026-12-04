@@ -392,6 +392,26 @@ with a test:
 - Workshop removed every `**` from replies, which broke code such as
   `side ** 2`. Only bold markers around words are removed now.
 
+## Kids Home and a quiet desktop
+
+**Kids Home** (`kidshome`) is what a kid sees after logging in: "Hi Alex!"
+and big buttons for Kids TV, Workshop (with "Closed now. Opens at 15:00" and
+the like), the browser, and logging out. It starts at every login from
+`/etc/xdg/autostart/kidshome.desktop`, asks kidsd who's there, and closes
+without showing a window in a grown-up's account or when kidsd isn't running
+(about 50 ms). It's also in the launcher as "Home". It only starts fixed
+programs; nothing a kid types reaches a command line.
+
+**Omarchy's grown-up prompts.** A new Omarchy account shows setup toasts at
+its first login (keybindings, git, coding agent, Wi-Fi, fingerprint, updates)
+and later reminders after each Omarchy update. `kidsctl desktop apply` (and
+`kid add`, for new kids) runs as each kid and switches off the two
+update-reminder user services, marks the agent and fingerprint invitations as
+done, and gives git a name so the git prompt has nothing to ask. The welcome
+(keybindings) and "updates available" toasts of the very first login still
+show once: they're part of Omarchy's first-run, which also does setup the
+account needs.
+
 ## Fourth review (2026-12-04)
 
 Pi (as before) reviewed `6327a18..11a9000`: the terminal setting, the setup

@@ -44,6 +44,7 @@ package() {
   install -Dm755 $b/kidsctl/kidsctl "$pkgdir/usr/bin/kidsctl"
   install -Dm755 $b/kidstv/kidstv "$pkgdir/usr/bin/kidstv"
   install -Dm755 $b/workshop/workshop "$pkgdir/usr/bin/workshop"
+  install -Dm755 $b/kidshome/kidshome "$pkgdir/usr/bin/kidshome"
 
   install -Dm644 data/models.json "$pkgdir/usr/share/kidsomarchy/models.json"
   install -Dm644 data/browser-policy.json "$pkgdir/usr/share/kidsomarchy/browser-policy.json"
@@ -57,6 +58,11 @@ package() {
   install -Dm644 kidstv/pkgbuild/kidstv.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/kidstv.svg"
   install -Dm644 workshop/pkgbuild/workshop.desktop "$pkgdir/usr/share/applications/workshop.desktop"
   install -Dm644 workshop/pkgbuild/workshop.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/workshop.svg"
+
+  install -Dm644 kidshome/pkgbuild/kidshome.desktop "$pkgdir/usr/share/applications/kidshome.desktop"
+  install -Dm644 kidshome/pkgbuild/kidshome.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/kidshome.svg"
+  # Starts at every login; closes at once unless it's a kid's account.
+  install -Dm644 kidshome/pkgbuild/kidshome-autostart.desktop "$pkgdir/etc/xdg/autostart/kidshome.desktop"
 
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

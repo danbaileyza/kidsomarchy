@@ -15,6 +15,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | --- | --- |
 | `kidsd`, the service kids' apps talk to | Works in development; tested against a fake API |
 | `kidsctl`, parent settings | `models`, `show` and `set workshop.*` work |
+| Kids Home (opens at a kid's login: big buttons for Kids TV, Workshop, the browser, log out) | Built and checked off-screen; not yet seen in a real kid login |
 | Kids TV | Plays approved videos with the guard on, tested on this machine |
 | Workshop app | Works end to end, including one real Opus 5.5 build ($0.06); the preview is proven sealed by a hostile-page test |
 | Quests | Not started |
@@ -51,10 +52,11 @@ after each step, or any time. The steps, in order:
 - **Add your Anthropic API key** for Workshop (Kids TV works without it)
 - **Start the service:** `sudo systemctl enable --now kidsd`
 - **Finish Omarchy's setup** inside each kid's account
+- **Quiet Omarchy's grown-up notifications:** `sudo kidsctl desktop apply`
 - **Turn on the blocks:** `sudo kidsctl browser apply`, `sudo kidsctl programs apply`
 - **Add videos:** `sudo kidsctl video add <YouTube link> --title "..." [--kid jamie]`
 
-The package installs `kidsd`, `kidsctl`, `kidstv` and `workshop`, the
+The package installs `kidsd`, `kidsctl`, `kidshome`, `kidstv` and `workshop`, the
 service and its `kidsd` account, launcher entries, and a pacman hook that
 re-applies the blocks after updates. Kids TV and Workshop are release builds:
 no `--dev` switches, and they trust only the `kidsd` account.

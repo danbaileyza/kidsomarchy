@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Kids Home
+Comment=Shows a kid's home screen when they log in; closes at once for other accounts
+Exec=kidshome --autostart
+Icon=kidshome
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

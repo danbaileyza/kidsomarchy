@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Home
+Comment=Your apps: Kids TV, Workshop and the browser
+Exec=kidshome
+Icon=kidshome
+Terminal=false
+Categories=Education;

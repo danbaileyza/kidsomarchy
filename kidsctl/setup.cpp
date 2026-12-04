@@ -190,6 +190,21 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                           "isn't affected.",
                           {"sudo kidsctl browser apply"}};
 
+        // Omarchy's grown-up prompts; only root can look in kids' homes.
+        if (geteuid() == 0) {
+            QStringList noisy;
+            for (const auto &user : ready) {
+                const auto home = QString::fromLocal8Bit(getpwnam(user.toLocal8Bit().constData())->pw_dir);
+                if (QFileInfo(root + home + "/.config/systemd/user/omarchy-migrate-notify.service").symLinkTarget() != "/dev/null")
+                    noisy << user;
+            }
+            if (!noisy.isEmpty())
+                steps << Step{"Quiet Omarchy's grown-up notifications for " + noisy.join(", "),
+                              "Turns off the reminders after system updates (kids can't run updates) and the "
+                              "invitations to set up a coding agent, a fingerprint and git, in the kids' accounts.",
+                              {"sudo kidsctl desktop apply"}};
+        }
+
         // Omarchy finishes a new account's setup from inside it, so this
         // comes before the terminal is blocked. Kids' homes are private, so
         // without sudo we can't tell whether it's done.

@@ -103,6 +103,29 @@ bool setPassword(const QString &user) {
     return passwd.exitStatus() == QProcess::NormalExit && passwd.exitCode() == 0;
 }
 
+// Quiets Omarchy's grown-up prompts in a kid's account: the reminders after
+// system updates (kids can't run updates), and the invitations to choose a
+// coding agent, set up a fingerprint and set up git. Runs as the kid, so it
+// can only touch the kid's own files.
+bool quietKidDesktop(const QString &user, const QString &name, QString *error) {
+    static const char *script = R"SH(
+set -e
+mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/state/omarchy/done"
+for unit in omarchy-migrate-notify.service omarchy-update-user-notify.service; do
+  ln -sfn /dev/null "$HOME/.config/systemd/user/$unit"
+done
+touch "$HOME/.local/state/omarchy/done/agent-setup-invitation" "$HOME/.local/state/omarchy/done/fingerprint-setup-invitation"
+git config --global user.name >/dev/null 2>&1 || git config --global user.name "$1"
+git config --global user.email >/dev/null 2>&1 || git config --global user.email "$2@localhost"
+)SH";
+    const int code = QProcess::execute("runuser", {"-u", user, "--", "sh", "-c", script, "sh", name, user});
+    if (code != 0) {
+        *error = "couldn't update " + user + "'s account (" + QString::number(code) + ")";
+        return false;
+    }
+    return true;
+}
+
 bool saveSettings(const QString &path, const QJsonObject &root, QString *error) {
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSaveFile save(path);
@@ -172,7 +195,7 @@ int main(int argc, char *argv[]) {
     QCommandLineOption kidAge("age", "kid add: the kid's age (3 to 17).", "years");
     QCommandLineOption flagsOnly("flags", "transcripts: only what Workshop flagged for a grown-up, and refusals.");
     cli.addOptions({kid, kidName, kidAge, videoTitle, settingsPath, modelsPath, browserData, policyDir, dryRun, programRoot, stateDir, days, flagsOnly});
-    cli.addPositionalArgument("command", "setup | kid add USER --name NAME --age N | kid remove USER | video add LINK --title TEXT [--kid USER] | models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | transcripts");
+    cli.addPositionalArgument("command", "setup | kid add USER --name NAME --age N | kid remove USER | video add LINK --title TEXT [--kid USER] | models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | desktop apply | transcripts");
     cli.process(app);
 
     const auto args = cli.positionalArguments();
@@ -301,6 +324,7 @@ int main(int argc, char *argv[]) {
             err << "Warning: " << user << " is an admin (in the wheel group) and could undo every block. "
                 << "Take that away with: sudo gpasswd -d " << user << " wheel\n";
 
+        if (!quietKidDesktop(user, name, &error)) err << "Warning: " << error << "\n";
         if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);
         out << "Added " << name << " (" << user << ", age " << next.kid(user)->age << ").\n"
             << "Next: kidsctl setup\n";
@@ -349,6 +373,27 @@ int main(int argc, char *argv[]) {
 
     BrowserPolicy browser;
     if (!browser.load(cli.value(browserData), &error)) return fail(error);
+
+    if (args[0] == "desktop") {
+        if (args.value(1) != "apply") return fail("usage: sudo kidsctl desktop apply");
+        if (geteuid() != 0) return fail("this changes the kids' accounts, so it needs sudo");
+        int failures = 0;
+        for (const auto &k : settings.kids()) {
+            if (cli.isSet(kid) && k.user != cli.value(kid)) continue;
+            if (!getpwnam(k.user.toLocal8Bit().constData())) {
+                err << k.user << ": no account yet; skipped\n";
+                ++failures;
+                continue;
+            }
+            if (!quietKidDesktop(k.user, k.name, &error)) {
+                err << error << "\n";
+                ++failures;
+                continue;
+            }
+            out << k.user << ": update reminders off, setup invitations dismissed\n";
+        }
+        return failures ? 1 : 0;
+    }
 
     if (args[0] == "programs") return programsCommand(args, settings, cli.value(programRoot), cli.value(stateDir), cli.value(kid),
                                                          cli.isSet(dryRun));
