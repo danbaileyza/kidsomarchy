@@ -231,8 +231,12 @@ each kid:
   parent adds (`kidsctl set browser.allow nasa.gov --kid jamie`). It's stricter
   and suits younger kids.
 - **Always on:** SafeSearch, YouTube Restricted Mode, family DNS-over-HTTPS
-  (Cloudflare Family), no incognito, no developer tools, no sign-in, no
-  extension installs. Of Omarchy's bundled extensions only copy-url stays;
+  (Cloudflare Family), no incognito, no sign-in, no extension installs.
+  Developer tools stay available (`DeveloperToolsAvailability: 1`): turning
+  them off (`2`) also stops Chromium loading Omarchy's bundled extensions,
+  which every new account's `chromium-flags.conf` asks for, so Chromium
+  stopped at a "Failed to load extension" box on every start. Developer tools
+  can't get around the site block. Of Omarchy's bundled extensions only copy-url stays;
   yt-dlp (which downloads YouTube) and whatsapp-slim are blocked. Their ids
   come from the public key in each manifest and match a real profile.
 
@@ -240,8 +244,22 @@ each kid:
 0640 policy blocking example.com in the managed folder, the parent's Chromium
 still opened example.com, so it skips a policy file it can't read.
 
-**Not yet checked live:** that the policy loads in a real kid account. That
-needs a kid account. Repo A checked the same arrangement in a VM.
+**Checked live in a kid account on 2026-12-04** (a throwaway `testkid`
+account made with `useradd -m -U`, so it got Omarchy's default
+`chromium-flags.conf`):
+
+- The policy file is root:testkid 0640; testkid can read it, the parent can't.
+- In a real Chromium window as testkid, youtube.com shows "This page is
+  blocked", with no extension error. pbskids.org loads. A YouTube mirror
+  (inv.nadeko.net) fails to load in headless Chromium the same way youtube.com
+  does, while pbskids.org loads there.
+- The parent's Chromium still opens youtube.com with testkid's file in place.
+- `yt-dlp` as testkid: "Permission denied", also through `python3` and for
+  reading; `mpv` still runs; the parent's `yt-dlp` still works.
+
+Not checked: which bundled extensions end up loaded for the kid. The kid's
+window showed no extensions button, so yt-dlp and whatsapp-slim aren't
+running; copy-url may not be either.
 
 **Not covered:** Firefox or Zen if installed (`kidsctl browser status` warns),
 browsers a kid could install without root (Flatpak `--user`, an AppImage),

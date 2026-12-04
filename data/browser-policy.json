@@ -4,7 +4,7 @@
     "ForceGoogleSafeSearch": true,
     "ForceYouTubeRestrict": 2,
     "IncognitoModeAvailability": 1,
-    "DeveloperToolsAvailability": 2,
+    "DeveloperToolsAvailability": 1,
     "BrowserSignin": 0,
     "PasswordManagerEnabled": false,
     "DownloadRestrictions": 1,

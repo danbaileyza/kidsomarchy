@@ -19,10 +19,10 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | Workshop app | Works end to end, including one real Opus 5.5 build ($0.06); the preview is proven sealed by a hostile-page test |
 | Quests | Not started |
 | Packaging, install | Not started; nothing has been installed |
-| Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser` writes it; not yet applied or checked live on a real kid account |
+| Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser apply` writes it; checked in a real kid account: YouTube blocked, other sites open, the parent unaffected |
 | Adding kids and videos | Edit the settings JSON by hand for now; no playlists, channels or "ask for a video" queue yet |
 | Transcripts and flags for parents | `sudo kidsctl transcripts [--flags]`; no notification yet |
-| `yt-dlp` (installed by Omarchy; what lets `mpv` play YouTube links) | `sudo kidsctl programs apply` blocks it per kid, and a pacman hook keeps it blocked after updates; not yet applied on a real kid account. A kid who downloads their own copy gets around it |
+| `yt-dlp` (installed by Omarchy; what lets `mpv` play YouTube links) | `sudo kidsctl programs apply` blocks it per kid (checked in a real kid account), and a pacman hook keeps it blocked after updates. A kid who downloads their own copy gets around it |
 
 ## Build and test
 
