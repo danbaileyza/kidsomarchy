@@ -102,11 +102,13 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
     const bool settingsOk = haveSettings && error.isEmpty();
     if (!haveSettings || (settingsOk && settings.kids().isEmpty()))
         steps << Step{"Tell Kids Omarchy about each kid",
-                      "Give each kid an account name (short, lowercase, no spaces), the name the apps "
-                      "should show, and their age. The age sets how simply Workshop talks to them. "
-                      "Run it once per kid.",
-                      {"sudo kidsctl kid add jamie --name Jamie --age 7",
-                       "sudo kidsctl kid add sam --name Sam --age 9"}};
+                      "Run this once per kid, with your own kid's details in place of the example: an "
+                      "account name (short, lowercase, no spaces; it's what they'll log in as), the name the "
+                      "apps should show, and their age, which sets how simply Workshop talks to them. It "
+                      "creates the kid's account, an ordinary one that can't install software, change the "
+                      "system or see your files, and asks you for the password they'll type at the login screen.",
+                      {"sudo kidsctl kid add ACCOUNT --name 'NAME' --age AGE",
+                       "# for example: sudo kidsctl kid add alex --name 'Alex' --age 7"}};
 
     // 2. The kids' accounts: present, and not admins.
     QStringList ready; // kids with a proper account
@@ -115,11 +117,9 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
             const struct passwd *pw = getpwnam(k.user.toLocal8Bit().constData());
             if (!pw) {
                 steps << Step{QStringLiteral("Create %1's account").arg(k.name),
-                              QStringLiteral("%1 logs in to their own account, where the blocks apply. It's an "
-                                             "ordinary account: it can't install software, change the system or "
-                                             "see your files. The second command asks you to choose the password "
-                                             "%1 will type at the login screen.").arg(k.name),
-                              {"sudo useradd -m -U -s /bin/bash " + k.user, "sudo passwd " + k.user}};
+                              QStringLiteral("%1 is in the settings but has no account to log in to yet. Running "
+                                             "kid add again creates it and asks for %1's password.").arg(k.name),
+                              {QStringLiteral("sudo kidsctl kid add %1 --name '%2' --age %3").arg(k.user, k.name).arg(k.age)}};
                 continue;
             }
             if (pw->pw_uid < 1000) {

@@ -25,11 +25,15 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QProcess>
 #include <QSaveFile>
 #include <QRegularExpression>
 #include <QTextStream>
 #include <QUrl>
 #include <QUrlQuery>
+
+#include <pwd.h>
+#include <unistd.h>
 
 namespace {
 
@@ -131,7 +135,7 @@ int main(int argc, char *argv[]) {
     QCommandLineOption kidAge("age", "kid add: the kid's age (3 to 17).", "years");
     QCommandLineOption flagsOnly("flags", "transcripts: only what Workshop flagged for a grown-up, and refusals.");
     cli.addOptions({kid, kidName, kidAge, videoTitle, settingsPath, modelsPath, browserData, policyDir, dryRun, programRoot, stateDir, days, flagsOnly});
-    cli.addPositionalArgument("command", "setup | kid add USER --name NAME --age N | video add LINK --title TEXT [--kid USER] | models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | transcripts");
+    cli.addPositionalArgument("command", "setup | kid add USER --name NAME --age N | kid remove USER | video add LINK --title TEXT [--kid USER] | models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | transcripts");
     cli.process(app);
 
     const auto args = cli.positionalArguments();
@@ -177,8 +181,43 @@ int main(int argc, char *argv[]) {
     if (args[0] == "setup") return setupCommand(cli.value(settingsPath), models);
 
     if (args[0] == "kid") {
+        if (args.value(1) == "remove" && args.size() == 3) {
+            // Takes the kid out of the settings, and out of any video meant
+            // only for them. Their account and files stay; the blocks on it
+            // are lifted the next time `kidsctl programs apply` and
+            // `kidsctl browser apply` run.
+            QFile existing(cli.value(settingsPath));
+            if (!existing.open(QIODevice::ReadOnly)) return fail("cannot read " + existing.fileName());
+            auto root = QJsonDocument::fromJson(existing.readAll()).object();
+            QJsonArray kids;
+            bool found = false;
+            for (const auto &k : root.value("kids").toArray()) {
+                if (k.toObject().value("user").toString() == args[2]) found = true;
+                else kids.append(k);
+            }
+            if (!found) return fail("no kid named '" + args[2] + "'");
+            root.insert("kids", kids);
+            auto tv = root.value("tv").toObject();
+            QJsonArray videos;
+            for (const auto &v : tv.value("videos").toArray()) {
+                auto o = v.toObject();
+                auto who = o.value("kids").toArray();
+                for (int i = who.size() - 1; i >= 0; --i)
+                    if (who[i].toString() == args[2]) who.removeAt(i);
+                if (o.value("kids").toArray().size() > 0 && who.isEmpty()) continue; // was theirs alone
+                o.insert("kids", who);
+                videos.append(o);
+            }
+            tv.insert("videos", videos);
+            root.insert("tv", tv);
+            Settings next;
+            if (!next.loadJson(root, models, &error)) return fail(error);
+            if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);
+            out << "Removed " << args[2] << " from the settings. Their account, if any, is untouched.\n";
+            return 0;
+        }
         if (args.value(1) != "add" || args.size() != 3 || !cli.isSet(kidAge))
-            return fail("usage: sudo kidsctl kid add USER --name NAME --age N");
+            return fail("usage: sudo kidsctl kid add USER --name NAME --age N | sudo kidsctl kid remove USER");
         const auto user = args[2];
         // Start a settings file the first time, with every default: Workshop
         // on, no terminal, and an empty video shelf.
@@ -190,15 +229,49 @@ int main(int argc, char *argv[]) {
             root = QJsonDocument::fromJson(existing.readAll()).object();
         }
         auto kids = root.value("kids").toArray();
+        bool listed = false;
         for (const auto &k : kids)
-            if (k.toObject().value("user").toString() == user) return fail(user + " is already in the settings");
-        kids.append(QJsonObject{{"user", user}, {"name", cli.value(kidName).isEmpty() ? user : cli.value(kidName)},
-                                {"age", cli.value(kidAge).toInt()}});
-        root.insert("kids", kids);
+            if (k.toObject().value("user").toString() == user) listed = true;
+        // Already listed is fine when the account is still missing: this run
+        // creates it. Otherwise there's nothing to do.
+        if (listed && getpwnam(user.toLocal8Bit().constData()))
+            return fail(user + " is already set up. To change them: sudo kidsctl kid remove " + user + ", then add again");
+        if (!listed) {
+            kids.append(QJsonObject{{"user", user}, {"name", cli.value(kidName).isEmpty() ? user : cli.value(kidName)},
+                                    {"age", cli.value(kidAge).toInt()}});
+            root.insert("kids", kids);
+        }
         Settings next;
         if (!next.loadJson(root, models, &error)) return fail(error);
+        if (geteuid() != 0) return fail("this creates the kid's account, so it needs sudo: sudo kidsctl kid add ...");
+
+        // The kid's own login: an ordinary account with a private group (the
+        // browser block relies on that), never an admin.
+        const auto name = next.kid(user)->name;
+        if (const struct passwd *pw = getpwnam(user.toLocal8Bit().constData())) {
+            if (pw->pw_uid < 1000) return fail("'" + user + "' is one of the computer's system accounts; pick another name");
+            out << "The account '" << user << "' already exists; using it.\n";
+        } else {
+            out.flush();
+            if (QProcess::execute("useradd", {"-m", "-U", "-s", "/bin/bash", user}) != 0)
+                return fail("couldn't create the account '" + user + "'");
+            out << "Created the account '" << user << "'.\n";
+            out << "Now choose the password " << name << " will type at the login screen.\n";
+            out.flush();
+            QProcess passwd;
+            passwd.setProcessChannelMode(QProcess::ForwardedChannels);
+            passwd.setInputChannelMode(QProcess::ForwardedInputChannel);
+            passwd.start("passwd", {user});
+            passwd.waitForFinished(-1);
+            if (passwd.exitStatus() != QProcess::NormalExit || passwd.exitCode() != 0)
+                err << "The password wasn't set. Set it with: sudo passwd " << user << "\n";
+        }
+        if (QProcess::execute("sh", {"-c", "id -nG \"$1\" | tr ' ' '\\n' | grep -qx wheel", "sh", user}) == 0)
+            err << "Warning: " << user << " is an admin (in the wheel group) and could undo every block. "
+                << "Take that away with: sudo gpasswd -d " << user << " wheel\n";
+
         if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);
-        out << "Added " << next.kid(user)->name << " (" << user << ", " << next.kid(user)->age << ").\n"
+        out << "Added " << name << " (" << user << ", age " << next.kid(user)->age << ").\n"
             << "Next: kidsctl setup\n";
         return 0;
     }
