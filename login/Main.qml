@@ -14,7 +14,12 @@ Rectangle {
   readonly property string omarchyTheme: "file:///usr/share/sddm/themes/omarchy/"
 
   property int userIndex: Math.max(0, userModel.lastIndex)
-  property string currentUser: userList.count > 0 ? userList.itemAt(userIndex).userName : userModel.lastUser
+  // While the names are still being filled in, or if the last account to log
+  // in has gone, there may be no name at that place yet.
+  property string currentUser: {
+    var item = userList.count > 0 ? userList.itemAt(Math.min(userIndex, userList.count - 1)) : null
+    return item ? item.userName : userModel.lastUser
+  }
   property bool loginFailed: false
   // Omarchy's sessions are uwsm-managed; use that one when it's there.
   property int sessionIndex: {

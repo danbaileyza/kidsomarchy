@@ -52,6 +52,10 @@ package() {
   install -Dm755 $b/workshop/workshop "$pkgdir/usr/bin/workshop"
   install -Dm755 $b/kidshome/kidshome "$pkgdir/usr/bin/kidshome"
 
+  # The login shell of a kid without a terminal (listed in /etc/shells by
+  # kidsomarchy.install, or logins would refuse it).
+  install -Dm755 shell/bash "$pkgdir/usr/lib/kidsomarchy/bash"
+
   install -Dm644 data/models.json "$pkgdir/usr/share/kidsomarchy/models.json"
   install -Dm644 data/browser-policy.json "$pkgdir/usr/share/kidsomarchy/browser-policy.json"
   install -Dm644 data/games.json "$pkgdir/usr/share/kidsomarchy/games.json"

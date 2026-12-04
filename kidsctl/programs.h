@@ -15,7 +15,11 @@
 // block. mpv itself stays usable for local videos: without yt-dlp it can't
 // open YouTube pages.
 //
-// Terminals, for each kid whose desktop.terminal is off (the default).
+// Browsers other than Chromium, for every kid: the browser rules are
+// Chromium's policy and wouldn't apply in them.
+//
+// Terminals, for each kid whose desktop.terminal is off (the default), along
+// with a login shell that refuses text logins.
 //
 // Each program gets a "no access" ACL entry per kid. Denying read as well as
 // execute matters: yt-dlp is a Python zip app, so `python3 /usr/bin/yt-dlp`
@@ -23,6 +27,10 @@
 // their ACLs, so a pacman hook runs `kidsctl programs apply` after each one.
 extern const QStringList kDownloaders;
 extern const QStringList kTerminals;
+extern const QStringList kOtherBrowsers;
+// The login shell of a kid without a terminal: runs the desktop session, but
+// refuses a text login. See shell/bash.
+extern const QString kKidShell;
 
 // Gives each uid in `deny` a no-access entry and removes the entries for the
 // uids in `release`. Every other entry, and the owner, group and other

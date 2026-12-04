@@ -1,14 +1,15 @@
-# Package upgrades replace yt-dlp and the terminal apps and drop the ACLs
+# Package upgrades replace yt-dlp, other browsers and the terminal apps and drop the ACLs
 # that block them for the kids' accounts, so block them again after every
 # install or upgrade of one, and of Kids Omarchy itself. Nothing to do until
-# the parent has settings.
+# the parent has settings. A new Kids Omarchy can bring new browser rules,
+# so those are applied again too.
 [Trigger]
 Operation = Install
 Operation = Upgrade
 Type = Path
+Target = usr/bin/kidsctl
 Target = usr/bin/yt-dlp
 Target = usr/bin/youtube-dl
-Target = usr/bin/kidsctl
 Target = usr/bin/xdg-terminal-exec
 Target = usr/bin/alacritty
 Target = usr/bin/ghostty
@@ -17,12 +18,41 @@ Target = usr/bin/kitten
 Target = usr/bin/foot
 Target = usr/bin/footclient
 Target = usr/bin/wezterm
+Target = usr/bin/wezterm-gui
 Target = usr/bin/xterm
+Target = usr/bin/uxterm
+Target = usr/bin/urxvt
+Target = usr/bin/urxvtc
+Target = usr/bin/st
 Target = usr/bin/konsole
 Target = usr/bin/gnome-terminal
 Target = usr/bin/kgx
+Target = usr/bin/ptyxis
+Target = usr/bin/xfce4-terminal
+Target = usr/bin/lxterminal
+Target = usr/bin/mate-terminal
+Target = usr/bin/qterminal
+Target = usr/bin/terminator
+Target = usr/bin/tilix
+Target = usr/bin/rio
+Target = usr/bin/contour
+Target = usr/bin/cool-retro-term
+Target = usr/bin/firefox
+Target = usr/bin/firefox-developer-edition
+Target = usr/bin/librewolf
+Target = usr/bin/zen-browser
+Target = usr/bin/floorp
+Target = usr/bin/brave
+Target = usr/bin/google-chrome-stable
+Target = usr/bin/vivaldi-stable
+Target = usr/bin/microsoft-edge-stable
+Target = usr/bin/opera
+Target = usr/bin/epiphany
+Target = usr/bin/falkon
+Target = usr/bin/qutebrowser
+Target = usr/bin/midori
 
 [Action]
-Description = Blocking YouTube downloaders and terminals for kids' accounts...
+Description = Blocking YouTube downloaders, other browsers and terminals for kids' accounts...
 When = PostTransaction
-Exec = /bin/sh -c '[ -f /etc/kidsomarchy/settings.json ] || exit 0; /usr/bin/kidsctl programs apply'
+Exec = /bin/sh -c '[ -f /etc/kidsomarchy/settings.json ] || exit 0; /usr/bin/kidsctl programs apply; /usr/bin/kidsctl browser apply'

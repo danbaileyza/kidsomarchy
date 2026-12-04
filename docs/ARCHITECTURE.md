@@ -233,14 +233,13 @@ each kid:
   parent adds (`kidsctl set browser.allow nasa.gov --kid jamie`). It's stricter
   and suits younger kids.
 - **Always on:** SafeSearch, YouTube Restricted Mode, family DNS-over-HTTPS
-  (Cloudflare Family), no incognito, no sign-in, no extension installs.
-  Developer tools stay available (`DeveloperToolsAvailability: 1`): turning
-  them off (`2`) also stops Chromium loading Omarchy's bundled extensions,
-  which every new account's `chromium-flags.conf` asks for, so Chromium
-  stopped at a "Failed to load extension" box on every start. Developer tools
-  can't get around the site block. Of Omarchy's bundled extensions only copy-url stays;
-  yt-dlp (which downloads YouTube) and whatsapp-slim are blocked. Their ids
-  come from the public key in each manifest and match a real profile.
+  (Cloudflare Family), no incognito, no sign-in, no extensions at all, no
+  developer tools, no downloads, no guest window or extra profiles, no proxy,
+  and Google (with SafeSearch) as the address bar's search.
+  Developer tools used to stay on (`1`), because `2` also stopped Chromium
+  loading the extensions Omarchy's `chromium-flags.conf` asks for, with a
+  "Failed to load extension" box on every start. `kidsctl desktop apply` now
+  removes that line in kids' accounts, so they're off (`2`).
 
 **Checked live on 2026-11-27** (Chromium 158, Omarchy 4.5): with a root-only
 0640 policy blocking example.com in the managed folder, the parent's Chromium
@@ -365,12 +364,20 @@ open one. The pacman hook re-applies it when any of them is upgraded. A
 parent turns it on per kid:
 
 ```sh
-sudo kidsctl set desktop.terminal true --kid sam
-sudo kidsctl programs apply
+sudo kidsctl set desktop.terminal true --kid sam   # applied at once
 ```
 
 With it off, Super+Enter and the menu items that open a terminal (updates,
 installs, the TUI apps) do nothing for that kid.
+
+A text login (Ctrl+Alt+F3) would be a terminal too, so the kid's login shell
+becomes `/usr/lib/kidsomarchy/bash` while it's off, and `/bin/bash` again
+when it's on. It runs anything given a command or a script, which is how
+SDDM starts the desktop (`$SHELL --login wayland-session ...`), and refuses
+an interactive shell. It's named `bash` because SDDM's session script only
+treats a shell as bash if its path ends in `/bash`. It's listed in
+`/etc/shells` (logins check that) by the package's install script, and the
+kids get `/bin/bash` back if the package is removed.
 
 **Not covered:** other ways to run a command. A kid owns their own Hyprland
 config (`~/.config/hypr/*.lua`) and could add a key binding that runs one;
@@ -419,8 +426,9 @@ seat that's on screen (logind's Active: the foreground console) it adds the
 time since the last check. A gap over 90 seconds (the laptop asleep) isn't
 counted. It warns in the kid's session (notify-send, run as the kid) at 10,
 5 and 1 minute left, saying how long is really left; at zero it says "Time's
-up for today!" and a minute later runs `loginctl terminate-user`. Logging in
-again that day gets the same minute. Today's use is kept in
+up for today!" and a minute later runs `loginctl terminate-user`. That's noted
+in the usage file (`sent_home`), so logging in again that day ends at the
+next check, within 30 seconds, with no second minute; extra time clears it. Today's use is kept in
 `/var/lib/kidsomarchy-time/usage.json`, readable by everyone (Kids Home shows
 "⏱ 45 min left today") and writable only by root; a new day starts at zero.
 
@@ -430,6 +438,16 @@ holding a lock on it, reloading first, so neither can undo the other's
 change. A damaged file is never treated as a new day: kidstime stops
 counting and logs it, `kidsctl time` reports it, and `kidsctl setup` shows
 how to start the day's count again.
+
+The lock file is root's alone (0600): on Linux anyone who can open a file
+can `flock` it, and a kid holding the lock would stop the counting. Taking
+the lock gives up after 10 seconds rather than waiting forever.
+Notifications are started and not waited for, with a 10-second limit, since
+`notify-send` runs as the kid on the kid's session bus. Each set of limits
+that loads is kept in `limits.json` beside the usage file; if the settings
+stop loading (a typo, a damaged models list), those limits stay in force
+instead of none. If logind can't be asked who's logged in, that check is
+skipped rather than read as "nobody".
 
 **Known limits.** Omarchy's lock screen doesn't tell logind it's locked, so a
 locked screen still counts: kids should log out when they're done. Unsaved
@@ -540,6 +558,52 @@ and screen time. Fixed, with tests:
   lock, reloading first.
 - A damaged usage file was read as a new day, a full allowance, and saved
   over. It's now an error that stops counting and is reported.
+
+## Seventh review (2026-12-04)
+
+Two reviews of the whole setup, both asked what a 7- or 9-year-old could get
+around: Fable 5.2 (the advisor), and Gemini 4 Neon through `agy` (read-only,
+on `0b61789`, given the threat model but not Fable's findings). Fixed, with
+tests where the code allows:
+
+- **Time's up, log in again, another minute, as often as she liked** (both).
+  Now `sent_home` in the usage file ends a new session at the next check.
+- **A kid could freeze screen time** (agy) by holding the lock file, which was
+  0644, or by stalling `notify-send`, which kidstime waited for under the
+  lock. The lock is 0600 with a time limit, and notifications aren't waited for.
+- **Broken settings lifted every limit** (both). The last limits that loaded
+  stay in force. A failed `loginctl` no longer reads as "nobody logged in".
+- **Text logins gave a kid without a terminal a shell** (both): the login
+  shell above.
+- **Missing terminals and other browsers** (agy): WezTerm's `wezterm-gui`,
+  Ptyxis, rxvt, st and others; Firefox, Brave, Zen and other browsers, which
+  Chromium's rules don't reach, are blocked for every kid.
+- **Chromium** (agy): developer tools were allowed (`1` means allowed; it was
+  kept on because `2` stopped Omarchy's bundled extensions loading, but
+  kidsctl now removes their `--load-extension` line in kids' accounts). The
+  copy-url exception went: an unpacked extension's id comes from the public
+  key in its manifest, so a homemade extension could take it. Downloads,
+  guest windows, extra profiles and proxies are off; search is Google.
+- **Settings that didn't take effect** (agy): `kidsctl set browser.*` and
+  `set desktop.terminal` now apply at once. The pacman hook runs `browser
+  apply` as well, so new rules in an update reach the kids.
+- **A blocking step that failed open** (agy): a damaged settings file was
+  read as empty, with no kids, which would lift every block; it's now an
+  error. One kid without an account stopped every kid being blocked; the
+  others are now blocked and the command still fails.
+- **`kidsctl setup` said "set up" when it wasn't** (agy): it now checks that
+  kidstime is running, not only enabled; that each browser policy file has
+  the owner, group and mode Chromium needs, and (with sudo) that it matches
+  the settings; autologin written `User = x`; and autologin into a kid's
+  account, which a sibling could use by restarting the laptop.
+- Smaller: `kid add` refuses an account in `wheel`, counting its main group
+  too; the login screen no longer reads a name that isn't there yet.
+
+Not fixed, and listed in the README: a kid's own downloads or USB stick, the
+lock screen counting as screen time, and the 30 seconds before a kid whose
+time is up is logged out again. agy's points about `python3 -m yt_dlp` and
+symlinked programs don't apply here: Arch's yt-dlp is a single zip app that
+kids can't read, and none of the blocked programs is a symlink.
 
 ## Running it in development
 

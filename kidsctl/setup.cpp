@@ -1,11 +1,13 @@
 #include "setup.h"
 
+#include "browserpolicy.h"
 #include "programs.h"
 #include "screentime.h"
 #include "settings.h"
 
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -32,6 +34,9 @@ struct Step {
 bool inGroup(const QString &user, const char *group) {
     const struct group *gr = getgrnam(group);
     if (!gr) return false;
+    // Its main group counts as well as the others it's listed in.
+    const struct passwd *pw = getpwnam(user.toLocal8Bit().constData());
+    if (pw && pw->pw_gid == gr->gr_gid) return true;
     for (char **m = gr->gr_mem; m && *m; ++m)
         if (user == QString::fromLocal8Bit(*m)) return true;
     return false;
@@ -57,8 +62,9 @@ Autologin findAutologin(const QString &root) {
         for (const auto &raw : QString::fromUtf8(file.readAll()).split('\n')) {
             const auto line = raw.trimmed();
             if (line.startsWith('[')) inAutologin = line == "[Autologin]";
-            else if (inAutologin && line.startsWith("User=")) {
-                result.user = line.mid(5).trimmed();
+            // SDDM allows spaces around the "=".
+            else if (inAutologin && line.contains('=') && line.section('=', 0, 0).trimmed() == "User") {
+                result.user = line.section('=', 1).trimmed();
                 result.file = path;
             }
         }
@@ -83,9 +89,9 @@ QStringList wrap(const QString &text, int width) {
     return lines;
 }
 
-QString systemctl(const QString &verb) {
+QString systemctl(const QString &verb, const QString &unit = QStringLiteral("kidsd.service")) {
     QProcess p;
-    p.start("systemctl", {verb, "kidsd.service"});
+    p.start("systemctl", {verb, unit});
     if (!p.waitForFinished(5000)) return {};
     return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
 }
@@ -143,13 +149,19 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
 
     // 3. Automatic login would drop kids into the parent's session.
     const auto autologin = findAutologin(root);
-    if (!autologin.user.isEmpty() && !ready.contains(autologin.user)) {
+    // Into a kid's account it's no better: a brother or sister whose time is
+    // up would only have to restart the laptop to be let into it.
+    if (!autologin.user.isEmpty()) {
         // A file in a conf.d folder can be moved out; the main file is edited.
         const bool inFolder = autologin.file.contains("/sddm.conf.d/");
+        const bool kid = ready.contains(autologin.user);
         steps << Step{"Turn off automatic login",
-                      QStringLiteral("The laptop opens %1's account by itself when it starts, so a kid would end up "
-                                     "in yours. With this off, the login screen asks who's using it, and you'll "
-                                     "type your own password too: make sure it's one the kids don't know. ").arg(autologin.user)
+                      (kid ? QStringLiteral("The laptop opens %1's account by itself when it starts, so anyone who "
+                                            "restarts it, another kid included, is let into it without a password. "
+                                            "With this off, the login screen asks who's using it. ").arg(autologin.user)
+                           : QStringLiteral("The laptop opens %1's account by itself when it starts, so a kid would end up "
+                                            "in yours. With this off, the login screen asks who's using it, and you'll "
+                                            "type your own password too: make sure it's one the kids don't know. ").arg(autologin.user))
                           + (inFolder ? QStringLiteral("The file has to leave the folder: the login screen reads every file "
                                                        "there. To undo it, move the file back.")
                                       : QStringLiteral("Delete the User= line under [Autologin] in this file.")),
@@ -203,10 +215,8 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
         for (const auto &k : settings.kids())
             anyLimit = anyLimit || settings.timeFor(k.user).dailyMinutes > 0 || settings.timeFor(k.user).weekendMinutes > 0;
     {
-        QProcess p;
-        p.start("systemctl", {"is-enabled", "kidstime.service"});
-        p.waitForFinished(5000);
-        const bool timeOn = QString::fromUtf8(p.readAllStandardOutput()).trimmed() == "enabled";
+        const bool timeOn = systemctl("is-enabled", "kidstime.service") == "enabled" &&
+                            systemctl("is-active", "kidstime.service") == "active";
         if (!anyLimit && settingsOk && !settings.kids().isEmpty())
             steps << Step{"Choose how long each kid may use the computer each day",
                           "Screen time counts the minutes a kid is logged in with their screen showing. They get "
@@ -222,11 +232,13 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                           "Today's screen-time file can't be read (" + damage + "), so no kid's time is being "
                           "counted. Removing it starts today's count again from zero.",
                           {"sudo rm /var/lib/kidsomarchy-time/usage.json"}};
-        if (!timeOn)
+        if (!timeOn && anyLimit)
             steps << Step{"Start the screen time service",
-                          "It runs as root, because only root may log someone out, and only counts, warns and logs "
-                          "out kids who have a limit set.",
-                          {"sudo systemctl enable --now kidstime"}};
+                          "Screen time isn't being counted: the service that counts it isn't running. It runs as "
+                          "root, because only root may log someone out, and only counts, warns and logs out kids "
+                          "who have a limit set. If it stops again, the second command shows why.",
+                          {"sudo systemctl enable kidstime && sudo systemctl restart kidstime",
+                           "journalctl -u kidstime -n 20"}};
     }
 
     // 5c. Read-aloud for young kids, when there's one who'd use it.
@@ -243,14 +255,36 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
 
     // 6. The blocks, once the kids have accounts.
     if (!ready.isEmpty()) {
-        QStringList noPolicy;
-        for (const auto &user : ready)
-            if (!QFileInfo::exists(root + "/etc/chromium/policies/managed/kidsomarchy-" + user + ".json")) noPolicy << user;
+        // Chromium skips a policy file the kid can't read, so it has to be
+        // there, root's, in the kid's own group, 0640, and (root can check
+        // this) the same as the settings make it now.
+        QStringList noPolicy, stale;
+        BrowserPolicy policy;
+        const bool havePolicy = policy.load(root + "/usr/share/kidsomarchy/browser-policy.json");
+        for (const auto &user : ready) {
+            const auto path = root + "/etc/chromium/policies/managed/kidsomarchy-" + user + ".json";
+            const struct passwd *pw = getpwnam(user.toLocal8Bit().constData());
+            struct stat ps {};
+            if (::stat(path.toLocal8Bit().constData(), &ps) != 0 || ps.st_uid != 0 || (ps.st_mode & 0777) != 0640 ||
+                ps.st_gid != pw->pw_gid) {
+                noPolicy << user;
+                continue;
+            }
+            QFile file(path);
+            if (havePolicy && file.open(QIODevice::ReadOnly) &&
+                QJsonDocument::fromJson(file.readAll()).object() != policy.render(settings.browserFor(user)))
+                stale << user;
+        }
         if (!noPolicy.isEmpty())
             steps << Step{"Turn on the browser block",
                           "In the kids' accounts, Chromium won't open YouTube, YouTube look-alike sites or "
                           "social media feeds, and uses SafeSearch and family-safe DNS. Your own browser "
                           "isn't affected.",
+                          {"sudo kidsctl browser apply"}};
+        else if (!stale.isEmpty())
+            steps << Step{"Bring the browser block up to date for " + stale.join(", "),
+                          "The browser rules in place are older than your settings or this version of Kids "
+                          "Omarchy.",
                           {"sudo kidsctl browser apply"}};
 
         // Omarchy's grown-up prompts; only root can look in kids' homes.
@@ -281,11 +315,11 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
             if (errno == EACCES) unsure = true;
             unfinished << user;
         }
-        QStringList open;
+        QStringList open, textLogin;
         for (const auto &user : ready) {
             const uid_t uid = getpwnam(user.toLocal8Bit().constData())->pw_uid;
             const bool terminal = settings.desktopFor(user).terminal;
-            for (const auto &program : kDownloaders + (terminal ? QStringList{} : kTerminals)) {
+            for (const auto &program : kDownloaders + kOtherBrowsers + (terminal ? QStringList{} : kTerminals)) {
                 const auto path = root + program;
                 if (!QFileInfo::exists(path)) continue;
                 QString e;
@@ -294,6 +328,10 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                     break;
                 }
             }
+            // And text logins, on the real system. Kept apart: the terminal
+            // apps themselves may well be blocked already.
+            const QString shell = QString::fromLocal8Bit(getpwnam(user.toLocal8Bit().constData())->pw_shell);
+            if (root.isEmpty() && !terminal && shell != kKidShell) textLogin << user;
         }
         // Shown whether or not the terminal is blocked yet: if it is, the
         // way back is to open it for that kid for a moment.
@@ -303,10 +341,10 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
         if (!unfinished.isEmpty() && !(unsure && closed.size() == unfinished.size())) {
             QStringList commands;
             for (const auto &user : closed)
-                commands << "sudo kidsctl set desktop.terminal true --kid " + user + " && sudo kidsctl programs apply --kid " + user;
+                commands << "sudo kidsctl set desktop.terminal true --kid " + user;
             commands << "omarchy finalize user   # in each kid's account";
             for (const auto &user : closed)
-                commands << "sudo kidsctl set desktop.terminal false --kid " + user + " && sudo kidsctl programs apply --kid " + user;
+                commands << "sudo kidsctl set desktop.terminal false --kid " + user;
             steps << Step{unsure ? "Finish Omarchy's setup in each kid's account (skip any you've done)"
                                  : "Finish Omarchy's setup in each kid's account",
                           "New accounts need one last Omarchy step that has to run inside the account. Log in "
@@ -320,12 +358,13 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
             notes << "Without sudo, kidsctl setup can't see whether Omarchy's own setup was finished in each "
                      "kid's account. sudo kidsctl setup checks it.";
         }
-        if (!open.isEmpty())
+        if (!open.isEmpty() || !textLogin.isEmpty())
             steps << Step{"Block YouTube downloads and the terminal",
                           "The kids' accounts can't run yt-dlp, which would play any YouTube video from a "
-                          "terminal, or open a terminal at all (you can allow one per kid later: kidsctl set "
-                          "desktop.terminal true --kid NAME). Nothing changes for your account. System updates "
-                          "put this back by themselves.",
+                          "terminal, or a browser other than Chromium, whose rules wouldn't apply. Nor can they "
+                          "open a terminal, or log in to a text screen with Ctrl+Alt+F3 (you can allow a terminal "
+                          "per kid later: sudo kidsctl set desktop.terminal true --kid NAME). Nothing changes for "
+                          "your account. System updates put this back by themselves.",
                           {"sudo kidsctl programs apply"}};
 
         if (settings.videosFor(ready.first()).isEmpty() && settings.json().value("tv").toObject().value("videos").toArray().isEmpty())

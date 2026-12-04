@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSaveFile>
+#include <QProcess>
 #include <QTextStream>
 
 #include <algorithm>
@@ -36,11 +37,47 @@ const QStringList kTerminals{
     "/usr/bin/foot",
     "/usr/bin/footclient",
     "/usr/bin/wezterm",
+    "/usr/bin/wezterm-gui",
     "/usr/bin/xterm",
+    "/usr/bin/uxterm",
+    "/usr/bin/urxvt",
+    "/usr/bin/urxvtc",
+    "/usr/bin/st",
     "/usr/bin/konsole",
     "/usr/bin/gnome-terminal",
     "/usr/bin/kgx",
+    "/usr/bin/ptyxis",
+    "/usr/bin/xfce4-terminal",
+    "/usr/bin/lxterminal",
+    "/usr/bin/mate-terminal",
+    "/usr/bin/qterminal",
+    "/usr/bin/terminator",
+    "/usr/bin/tilix",
+    "/usr/bin/rio",
+    "/usr/bin/contour",
+    "/usr/bin/cool-retro-term",
 };
+
+// Browsers other than Chromium: the kids' browser rules are Chromium policy,
+// so any other browser would be a way around them.
+const QStringList kOtherBrowsers{
+    "/usr/bin/firefox",
+    "/usr/bin/firefox-developer-edition",
+    "/usr/bin/librewolf",
+    "/usr/bin/zen-browser",
+    "/usr/bin/floorp",
+    "/usr/bin/brave",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/vivaldi-stable",
+    "/usr/bin/microsoft-edge-stable",
+    "/usr/bin/opera",
+    "/usr/bin/epiphany",
+    "/usr/bin/falkon",
+    "/usr/bin/qutebrowser",
+    "/usr/bin/midori",
+};
+
+const QString kKidShell = QStringLiteral("/usr/lib/kidsomarchy/bash");
 
 namespace {
 
@@ -214,8 +251,9 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
         return 1;
     }
 
-    // Every kid named must have a real account, or nothing changes: a kid
-    // left out silently would be a kid left unblocked.
+    // Every kid named should have a real account. One that doesn't is
+    // reported (and the command fails), but the others are still blocked:
+    // one missing account mustn't leave every kid unblocked after an upgrade.
     struct Account { QString user; uid_t uid; bool terminal; };
     QList<Account> accounts;
     QStringList problems;
@@ -226,11 +264,12 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
         else if (pw->pw_uid < 1000) problems << kid.user + ": that's a system account";
         else accounts << Account{kid.user, pw->pw_uid, settings.desktopFor(kid.user).terminal};
     }
-    if (!problems.isEmpty()) {
-        for (const auto &p : problems) err << p << "\n";
-        err << "Create the account or take the kid out of the settings, then run this again. Nothing was changed.\n";
-        return 1;
-    }
+    for (const auto &p : problems) err << p << "\n";
+    if (!problems.isEmpty())
+        err << "Create the account or take the kid out of the settings, then run this again. The other kids are "
+               "still blocked.\n";
+    // With a kid missing, nobody else's recorded block is lifted either.
+    const bool keepOthers = !onlyKid.isEmpty() || !problems.isEmpty();
 
     // What kidsctl blocked last time, so a kid taken out of the settings, or
     // given a terminal, gets access back without touching anyone else's entries.
@@ -238,15 +277,15 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
     const auto managed = loadManaged(recordPath);
     Managed next = managed;
 
-    int failures = 0;
+    int failures = problems.size();
     bool any = false;
-    for (const auto &program : kDownloaders + kTerminals) {
+    for (const auto &program : kDownloaders + kOtherBrowsers + kTerminals) {
         const bool terminal = kTerminals.contains(program);
         QStringList should, allowed;
         for (const auto &a : accounts) (terminal && a.terminal ? allowed : should) << a.user;
         QList<KidAccess> access;
         for (const auto &a : accounts) access << KidAccess{a.uid, terminal && a.terminal};
-        const auto plan = planProgram(access, managed.value(program), !onlyKid.isEmpty());
+        const auto plan = planProgram(access, managed.value(program), keepOthers);
         next[program] = plan.record;
 
         const auto path = root + program;
@@ -258,6 +297,9 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
             if (!denyUsers(path, plan.deny, plan.release, &error)) {
                 err << error << "\n";
                 ++failures;
+                // Not changed, so remember everyone from before as well, or a
+                // block left in place would never be lifted.
+                next[program] = managed.value(program) + plan.record;
                 continue;
             }
         }
@@ -281,7 +323,47 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
         out << "\n";
     }
     if (!any) out << "none of the blocked programs are installed\n";
-    if (sub == "apply" && !dryRun && failures == 0) {
+
+    // The login shell: without a terminal, a text login (Ctrl+Alt+F3) must
+    // not give a shell either. Only the real system is changed, and only an
+    // account whose shell is bash or Kids Omarchy's own.
+    if (root.isEmpty()) {
+        for (const auto &a : accounts) {
+            const struct passwd *pw = getpwnam(a.user.toLocal8Bit().constData());
+            if (!pw) continue;
+            const QString shell = QString::fromLocal8Bit(pw->pw_shell);
+            const QString want = a.terminal ? QStringLiteral("/bin/bash") : kKidShell;
+            const bool ours = shell == "/bin/bash" || shell == "/usr/bin/bash" || shell == kKidShell;
+            if (!ours) {
+                out << a.user << ": login shell " << shell << " is not bash, so it was left alone\n";
+                continue;
+            }
+            const bool right = a.terminal ? shell != kKidShell : shell == kKidShell;
+            if (!right && sub == "apply" && !dryRun) {
+                if (!QFileInfo::exists(kKidShell)) {
+                    err << kKidShell << " is missing; reinstall Kids Omarchy\n";
+                    ++failures;
+                    continue;
+                }
+                out.flush();
+                if (QProcess::execute("usermod", {"-s", want, a.user}) != 0) {
+                    err << a.user << ": couldn't change the login shell\n";
+                    ++failures;
+                    continue;
+                }
+            }
+            if (sub == "apply" && dryRun && !right) out << a.user << ": would change the login shell to " << want << "\n";
+            else if (right || sub == "apply")
+                out << a.user << ": text logins (Ctrl+Alt+F3) " << (a.terminal ? "allowed" : "blocked") << "\n";
+            else {
+                out << a.user << ": text logins NOT " << (a.terminal ? "allowed" : "blocked") << "\n";
+                ++failures;
+            }
+        }
+    }
+
+    // Saved even if a kid was missing: what was done for the others is real.
+    if (sub == "apply" && !dryRun) {
         QString error;
         if (!saveManaged(recordPath, next, &error)) {
             err << error << "\n";

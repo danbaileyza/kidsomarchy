@@ -20,6 +20,7 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <pwd.h>
 #include <unistd.h>
 
 namespace {
@@ -380,9 +381,15 @@ private slots:
         QVERIFY(!blocked.contains("*"));
         QVERIFY(!json.contains("URLAllowlist"));
         QCOMPARE(json.value("ForceYouTubeRestrict").toInt(), 2);
-        // Only copy-url survives the extension block; yt-dlp doesn't.
-        QCOMPARE(json.value("ExtensionInstallAllowlist").toVariant().toStringList(),
-                 QStringList{"bgpiichlckmfanooecilcjemknkcpngb"});
+        // Review finding: an allowed extension's id could be copied into a
+        // homemade one. No exceptions to the extension block now.
+        QVERIFY(!json.contains("ExtensionInstallAllowlist"));
+        QCOMPARE(json.value("ExtensionInstallBlocklist").toVariant().toStringList(), QStringList{"*"});
+        // Review findings: developer tools, downloads, guest windows and proxies.
+        QCOMPARE(json.value("DeveloperToolsAvailability").toInt(), 2);
+        QCOMPARE(json.value("DownloadRestrictions").toInt(), 3);
+        QCOMPARE(json.value("BrowserGuestModeEnabled").toBool(true), false);
+        QCOMPARE(json.value("ProxyMode").toString(), QStringLiteral("direct"));
     }
 
     void browserAllowlistMode() {
@@ -631,6 +638,9 @@ private slots:
         a = findAutologin(dir.path());
         QCOMPARE(a.user, QStringLiteral("parent"));
         QCOMPARE(a.file, QStringLiteral("/etc/sddm.conf"));
+        // Review finding: SDDM allows spaces around the "=".
+        write("/etc/sddm.conf", "[Autologin]\nUser = parent\n");
+        QCOMPARE(findAutologin(dir.path()).user, QStringLiteral("parent"));
     }
 
     void screenTimeCountsAndLogsOut() {
@@ -677,14 +687,25 @@ private slots:
         QVERIFY(loggedOut.isEmpty());
         run(60, onScreen);
         QCOMPARE(loggedOut, QStringList{"jamie"});
-        // Logging in again that day: told again, out again after a minute.
+        // Review finding: logging in again that day gave another minute,
+        // as often as she liked. Now she's logged out at once, without
+        // another "time's up", and again a minute later if still there.
         run(30, {});
         said.clear();
         loggedOut.clear();
         run(30, onScreen);
-        QCOMPARE(said, QStringList{"jamie: Time's up for today!"});
-        run(60, onScreen);
+        QVERIFY(said.isEmpty());
         QCOMPARE(loggedOut, QStringList{"jamie"});
+        run(30, onScreen);
+        QCOMPARE(loggedOut, QStringList{"jamie"});
+        run(30, onScreen);
+        QCOMPARE(loggedOut, (QStringList{"jamie", "jamie"}));
+        // It's in the file, so a restarted kidstime knows too.
+        QVERIFY(ledger.save());
+        TimeLedger reread(dir.filePath("usage.json"));
+        QVERIFY(reread.load(today));
+        QVERIFY(reread.sentHome("jamie"));
+        QVERIFY(!reread.sentHome("sam"));
         // Extra time from a parent lets her back in.
         QVERIFY(ledger.save());
         TimeLedger parent(dir.filePath("usage.json"));
@@ -693,6 +714,10 @@ private slots:
         QVERIFY(parent.save());
         QVERIFY(ledger.load(today));
         QVERIFY(ledger.remainingSeconds("jamie", 12) > 10 * 60);
+        loggedOut.clear();
+        run(60, onScreen);
+        QVERIFY(loggedOut.isEmpty());
+        QVERIFY(!ledger.sentHome("jamie"));
         // A new day starts at zero.
         QVERIFY(ledger.load(today.addDays(1)));
         QCOMPARE(ledger.usedSeconds("jamie"), 0);
@@ -736,6 +761,21 @@ private slots:
         QVERIFY(check.load(today));
         QCOMPARE(check.bonusMinutes("jamie"), 30);
         QCOMPARE(check.usedSeconds("jamie"), 630);
+        // Review finding: anyone may flock a file they can open, so a kid
+        // could hold the lock and stop the counting. It's root's alone now,
+        // even one an older version left open to everyone.
+        const auto noOne = QFileDevice::Permissions{};
+        QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), noOne);
+        QVERIFY(QFile::setPermissions(path + ".lock", QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther));
+        QVERIFY(service.update([&] {}, today));
+        QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), noOne);
+        // Review finding: anyone may flock a file they can open, so a kid
+        // could hold the lock and stop the counting. It's root's alone now,
+        // even one an older version left open to everyone.
+        QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), QFileDevice::Permissions{});
+        QVERIFY(QFile::setPermissions(path + ".lock", QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther));
+        QVERIFY(service.update([&] {}, today));
+        QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), QFileDevice::Permissions{});
         // Review finding: a damaged file became a fresh day. Now it's an
         // error, nothing changes, and nothing is written over it.
         QFile f(path);
@@ -794,8 +834,10 @@ private slots:
     }
 
     void programsRefuseMissingAccounts() {
-        // Review finding: a kid without an account was skipped and the
-        // command still succeeded. Now nothing changes and it fails.
+        // Review findings: a kid without an account was skipped and the
+        // command still succeeded; then one missing account stopped every
+        // other kid being blocked after an upgrade. Now the missing one is
+        // reported and the command fails, but the others are still blocked.
         QTemporaryDir dir;
         QVERIFY(QDir().mkpath(dir.filePath("root/usr/bin")));
         const auto path = dir.filePath("root/usr/bin/yt-dlp");
@@ -810,9 +852,34 @@ private slots:
         QVERIFY(settings.loadJson(parse(kSettings), models, &error));
         QCOMPARE(programsCommand({"programs", "apply"}, settings, dir.filePath("root"), dir.filePath("state"), {}, false), 1);
         QVERIFY(deniedUsers(path, &error).isEmpty());
-        QVERIFY(!QFile::exists(dir.filePath("state/programs-blocked.json")));
         QCOMPARE(programsCommand({"programs", "status"}, settings, dir.filePath("root"), dir.filePath("state"), {}, false), 1);
         QCOMPARE(programsCommand({"programs", "apply"}, settings, dir.filePath("root"), dir.filePath("state"), "nobody-here", false), 1);
+
+        // Another ordinary account on this computer stands in for a kid who
+        // does exist (not this test's own: a file's owner can't be blocked).
+        const struct passwd *me = nullptr;
+        setpwent();
+        while (const struct passwd *pw = getpwent())
+            if (pw->pw_uid >= 1000 && pw->pw_uid < 60000 && pw->pw_uid != getuid()) {
+                static struct passwd found;
+                static QByteArray name;
+                name = pw->pw_name;
+                found = *pw;
+                found.pw_name = name.data();
+                me = &found;
+                break;
+            }
+        endpwent();
+        if (!me) QSKIP("needs a second ordinary account on this computer");
+        auto json = parse(kSettings);
+        auto kids = json.value("kids").toArray();
+        kids.append(QJsonObject{{"user", QString::fromLocal8Bit(me->pw_name)}, {"name", "Me"}, {"age", 9}});
+        json.insert("kids", kids);
+        Settings mixed;
+        QVERIFY2(mixed.loadJson(json, models, &error), qPrintable(error));
+        QCOMPARE(programsCommand({"programs", "apply"}, mixed, dir.filePath("root"), dir.filePath("state"), {}, false), 1);
+        QCOMPARE(deniedUsers(path, &error), QList<uid_t>{me->pw_uid});
+        QCOMPARE(loadManaged(dir.filePath("state/programs-blocked.json")).value("/usr/bin/yt-dlp"), QList<uid_t>{me->pw_uid});
     }
 
     void daemonUndoesFailedCalls() {

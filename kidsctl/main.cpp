@@ -365,9 +365,10 @@ int main(int argc, char *argv[]) {
             if (!setPassword(user) || !hasPassword(user))
                 return fail("the password wasn't set, so " + name + " wasn't added. Run the same command again to try again");
         }
+        // `id -nG` lists the main group as well as the others.
         if (QProcess::execute("sh", {"-c", "id -nG \"$1\" | tr ' ' '\\n' | grep -qx wheel", "sh", user}) == 0)
-            err << "Warning: " << user << " is an admin (in the wheel group) and could undo every block. "
-                << "Take that away with: sudo gpasswd -d " << user << " wheel\n";
+            return fail(user + " is an admin (in the wheel group) and could undo every block, so they weren't added. "
+                        "Take that away first with: sudo gpasswd -d " + user + " wheel");
 
         if (!quietKidDesktop(user, name, &error)) err << "Warning: " << error << "\n";
         if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);
@@ -409,10 +410,10 @@ int main(int argc, char *argv[]) {
         return 0;
     }
 
-    QFile file(cli.value(settingsPath));
-    if (!file.open(QIODevice::ReadOnly)) return fail("cannot read " + file.fileName());
-    auto root = QJsonDocument::fromJson(file.readAll()).object();
-    file.close();
+    // A damaged file is an error, never an empty one: an empty one would
+    // mean no kids, and `programs apply` would lift every block.
+    QJsonObject root;
+    if (!readSettingsRoot(cli.value(settingsPath), &root, &error)) return fail(error);
     Settings settings;
     if (!settings.loadJson(root, models, &error)) return fail(error);
 
@@ -552,7 +553,21 @@ int main(int argc, char *argv[]) {
 
         if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);
         out << path << " = " << args[2] << (cli.isSet(kid) ? " for " + cli.value(kid) : QString()) << "\n";
-        return 0;
+        // Browser and terminal settings only work once they're applied, so
+        // they're applied now rather than left for the parent to remember.
+        int applied = 0;
+        if (section == "browser") {
+            out << "Applying the browser settings:\n";
+            out.flush();
+            applied = browserCommand({"browser", "apply"}, next, browser, cli.value(kid), cli.value(policyDir), false);
+            if (applied != 0) err << "Saved, but not applied yet. Run: sudo kidsctl browser apply\n";
+        } else if (path == "desktop.terminal") {
+            out << "Applying the terminal setting:\n";
+            out.flush();
+            applied = programsCommand({"programs", "apply"}, next, cli.value(programRoot), cli.value(stateDir), cli.value(kid), false);
+            if (applied != 0) err << "Saved, but not applied yet. Run: sudo kidsctl programs apply\n";
+        }
+        return applied;
     }
 
     return fail("unknown command '" + args[0] + "'");

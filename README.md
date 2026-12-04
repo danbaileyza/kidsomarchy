@@ -23,7 +23,8 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | Packaging, install | `bin/install` builds a release package (tests run during the build) and installs it; not installed on a real machine yet |
 | Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser apply` writes it; checked in a real kid account: YouTube blocked, other sites open, the parent unaffected |
 | Adding kids and videos | `kidsctl kid add` and `kidsctl video add` (any YouTube link); no playlists, channels or "ask for a video" queue yet |
-| No terminal for kids (`desktop.terminal`, off by default, on per kid) | `sudo kidsctl programs apply` blocks the terminal apps per kid; other ways to run commands aren't covered |
+| No terminal for kids (`desktop.terminal`, off by default, on per kid) | `sudo kidsctl programs apply` blocks the terminal apps per kid, and gives the kid a login shell that refuses a text login (Ctrl+Alt+F3) but still starts the desktop |
+| Other browsers (Firefox, Brave, Zen and others) | Blocked for kids by `programs apply`: the browser rules are Chromium's |
 | Screen time (`time.daily_minutes` per kid: warnings, then log-out; `kidsctl time add` for extra) | Built; checked with tests and a dry run against this laptop's logind, not yet with a real kid session |
 | Transcripts and flags for parents | `sudo kidsctl transcripts [--flags]`; no notification yet |
 | `yt-dlp` (installed by Omarchy; what lets `mpv` play YouTube links) | `sudo kidsctl programs apply` blocks it per kid (checked in a real kid account), and a pacman hook keeps it blocked after updates. A kid who downloads their own copy gets around it |
@@ -80,7 +81,7 @@ kidsctl browser groups                           # what can be blocked
 kidsctl set browser.block_groups youtube,youtube-mirrors,feeds
 kidsctl set browser.mode allowlist --kid jamie    # only approved sites
 kidsctl set browser.allow nasa.gov,ducksters.com --kid jamie
-sudo kidsctl browser apply                       # write the Chromium policies
+sudo kidsctl browser apply                       # write the Chromium policies (browser.* changes apply this by themselves)
 kidsctl browser status
 
 kidsctl set time.daily_minutes 90 --kid alex   # screen time per day (off by default)
@@ -88,13 +89,33 @@ kidsctl set time.weekend_minutes 150 --kid alex # weekends (default: the same)
 kidsctl time                                     # today's use for each kid
 sudo kidsctl time add 30 --kid alex            # extra time, today only
 kidsctl set desktop.games gcompris,ktuberling --kid alex   # her Games page (default: every installed game)
-kidsctl set desktop.terminal true --kid sam      # a terminal for sam (off by default)
-sudo kidsctl programs apply                      # block yt-dlp, and terminals where off
+sudo kidsctl set desktop.terminal true --kid sam # a terminal for sam (off by default); applied at once
+sudo kidsctl programs apply                      # block yt-dlp and other browsers, and terminals where off
 kidsctl programs status
 ```
 
 Settings live in `/etc/kidsomarchy/settings.json`
 ([example](data/settings.example.json)); pass `--settings` to use another
 file.
+
+## What it can't stop
+
+Kids Omarchy is made for younger kids on a shared laptop: it keeps them in
+the parts you've chosen, and away from the obvious ways out. It is not a
+locked-down machine, and a determined, older kid will find gaps. Known ones:
+
+- **Anything a kid downloads or carries in.** Chromium blocks downloads for
+  kids, but a USB stick, or a program fetched some other way, isn't covered.
+  Nothing filters the network outside Chromium.
+- **Screen time counts time logged in with the screen showing,** including
+  time at the lock screen, because Omarchy's lock doesn't tell the system the
+  screen is locked. A kid whose time is up can still log in, and is logged
+  out within about 30 seconds.
+- **Only Chromium has the browser rules.** Other browsers that come with a
+  package are blocked; one a kid gets some other way isn't.
+- **Your password.** Anyone who knows it can change everything. Keep it to
+  yourself, and don't use automatic login (`kidsctl setup` warns about it).
+- **The blocks are re-applied after every package update** by a pacman hook.
+  If one fails, `kidsctl setup` and `kidsctl programs status` show what's open.
 
 MIT licensed. Not affiliated with Omarchy, 37signals or Anthropic.

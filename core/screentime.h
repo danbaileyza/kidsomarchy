@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QList>
+#include <QSet>
 #include <QString>
 #include <functional>
 
@@ -48,6 +49,13 @@ public:
     int bonusMinutes(const QString &user) const { return m_bonus.value(user); }
     void addSeconds(const QString &user, qint64 seconds) { m_used[user] += seconds; }
     void addBonus(const QString &user, int minutes) { m_bonus[user] += minutes; }
+    // Logged out today because time ran out. Kept in the file, so logging in
+    // again (or kidstime restarting) doesn't start a fresh minute's grace.
+    bool sentHome(const QString &user) const { return m_sentHome.contains(user); }
+    void setSentHome(const QString &user, bool sent) {
+        if (sent) m_sentHome.insert(user);
+        else m_sentHome.remove(user);
+    }
     QDate day() const { return m_day; }
 
     // Seconds left today: the allowance plus extra time, less what's used.
@@ -59,6 +67,7 @@ private:
     QDate m_day;
     QHash<QString, qint64> m_used;
     QHash<QString, int> m_bonus;
+    QSet<QString> m_sentHome;
 };
 
 // One of a kid's sessions, as logind reports it.
@@ -72,7 +81,7 @@ struct KidSession {
 // The decisions, kept apart from logind and the clock so they can be tested.
 // Each tick counts the time since the last one for every kid with a session
 // on screen, warns as the end comes near, and logs a kid out a minute after
-// "time's up".
+// "time's up". A kid who logs in again after that is logged out at once.
 class Timekeeper {
 public:
     struct Actions {

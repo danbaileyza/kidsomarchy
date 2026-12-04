@@ -1,7 +1,26 @@
+# The kids' login shell must be listed in /etc/shells: logins (pam_shells)
+# refuse an account whose shell isn't.
+_shell=/usr/lib/kidsomarchy/bash
+
+_add_shell() {
+  grep -qxF "$_shell" /etc/shells || echo "$_shell" >> /etc/shells
+}
+
 post_install() {
+  _add_shell
   echo "Kids Omarchy is installed. Run 'kidsctl setup' to see the steps to set it up."
 }
 
 post_upgrade() {
+  _add_shell
   systemctl try-restart kidsd.service kidstime.service 2>/dev/null || true
+}
+
+pre_remove() {
+  # Give every kid back an ordinary shell before it disappears, or they
+  # couldn't log in at all.
+  getent passwd | awk -F: -v s="$_shell" '$7 == s { print $1 }' | while read -r user; do
+    usermod -s /bin/bash "$user"
+  done
+  sed -i "\|^$_shell\$|d" /etc/shells
 }

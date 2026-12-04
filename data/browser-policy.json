@@ -4,19 +4,26 @@
     "ForceGoogleSafeSearch": true,
     "ForceYouTubeRestrict": 2,
     "IncognitoModeAvailability": 1,
-    "DeveloperToolsAvailability": 1,
+    "DeveloperToolsAvailability": 2,
     "BrowserSignin": 0,
     "PasswordManagerEnabled": false,
-    "DownloadRestrictions": 1,
+    "DownloadRestrictions": 3,
     "AllowDeletingBrowserHistory": false,
     "DnsOverHttpsMode": "secure",
     "DnsOverHttpsTemplates": "https://family.cloudflare-dns.com/dns-query",
-    "ExtensionInstallBlocklist": ["*"]
+    "ExtensionInstallBlocklist": ["*"],
+    "BrowserGuestModeEnabled": false,
+    "BrowserAddPersonEnabled": false,
+    "ProxyMode": "direct",
+    "DefaultSearchProviderEnabled": true,
+    "DefaultSearchProviderName": "Google",
+    "DefaultSearchProviderKeyword": "google.com",
+    "DefaultSearchProviderSearchURL": "https://www.google.com/search?q={searchTerms}&safe=active",
+    "DefaultSearchProviderSuggestURL": "https://www.google.com/complete/search?output=chrome&q={searchTerms}"
   },
-  "_extensions_comment": "Omarchy's Chromium loads three unpacked extensions with --load-extension. With every extension blocked, Chromium shows an error for each one it refuses, so the ones a kid may keep are allowed by id. Unpacked ids come from the extension's folder path; kidsctl computes them. yt-dlp (downloads YouTube) and whatsapp-slim stay blocked.",
-  "allowed_unpacked_extensions": [
-    "/usr/share/omarchy/default/chromium/extensions/copy-url"
-  ],
+  "_policy_comment": "Developer tools off (2). No downloads at all (3): nothing to install or run, such as another browser. No guest window or extra profiles, which would leave no history. No proxy, which would get around the family DNS. The address bar searches Google, with SafeSearch.",
+  "_extensions_comment": "Every extension is blocked, with no exceptions. kidsctl desktop apply takes Omarchy's --load-extension line out of each kid's chromium-flags.conf, so Chromium doesn't show an error for each one it refuses. An exception by id would be copyable: an unpacked extension's id comes from the public key in its manifest.",
+  "allowed_unpacked_extensions": [],
   "block_groups": {
     "youtube": {
       "label": "YouTube and its video servers",

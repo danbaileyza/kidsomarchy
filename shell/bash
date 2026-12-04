@@ -1,0 +1,20 @@
+#!/usr/bin/bash
+# Kids Omarchy: the login shell of a kid whose desktop.terminal is off.
+#
+# It's named "bash" on purpose: the login screen (SDDM) starts the desktop
+# through the account's shell and only treats it as bash if the name ends in
+# /bash. Anything that runs a command or a script (the desktop session itself,
+# `$SHELL -c ...`) goes straight to the real bash. Only an interactive shell,
+# such as a text login on Ctrl+Alt+F3, is refused.
+for arg in "$@"; do
+  case $arg in
+    --*) ;;
+    -*c*) exec /usr/bin/bash "$@" ;;
+    -*) ;;
+    *) exec /usr/bin/bash "$@" ;;
+  esac
+done
+
+echo "This account can't use a terminal. Ask a grown-up if you need one."
+sleep 5
+exit 1
