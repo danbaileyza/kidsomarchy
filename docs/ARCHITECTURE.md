@@ -446,6 +446,22 @@ guide, `kid add`/`kid remove`/`video add` and the installer. Fixed:
   was blocked. It now shows it, with the commands to open the terminal for
   that kid for a moment.
 
+## Fifth review (2026-12-04)
+
+Pi (as before) reviewed `3b84125..8f59278`: Kids Home, the quiet desktop,
+the login screen and the automatic-login fix. Fixed:
+
+- `kidsctl setup` didn't read the login screen's settings files in SDDM's own
+  order (its defaults, then `/etc/sddm.conf.d`, then `/etc/sddm.conf`) and
+  named the first file with an `[Autologin]` section, not the one that wins.
+  Now it follows SDDM's order (with a test).
+- `desktop apply` would have changed a system account, root included, named
+  in the settings by mistake. It now refuses anything under uid 1000.
+- `desktop apply` leaves a marker only once every change went through, and
+  `sudo kidsctl setup` checks for it, so a half-done run shows up.
+- `desktop apply --kid` with a name that isn't a kid now fails instead of
+  doing nothing quietly.
+
 ## Running it in development
 
 Nothing needs root, and nothing touches the real API:

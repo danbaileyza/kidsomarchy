@@ -36,35 +36,37 @@ bool inGroup(const QString &user, const char *group) {
     return false;
 }
 
-// The account SDDM logs in automatically, if any.
-QString autologinUser(const QString &root) {
-    QString user;
-    const QDir dir(root + "/etc/sddm.conf.d");
-    QStringList files{root + "/etc/sddm.conf"};
-    // SDDM reads every file in its conf.d folder, whatever the name ends in:
-    // "autologin.conf.off" still logs someone in.
-    for (const auto &f : dir.entryList(QDir::Files, QDir::Name)) files << dir.filePath(f);
+} // namespace
+
+Autologin findAutologin(const QString &root) {
+    // SDDM's order: its defaults, then /etc/sddm.conf.d, then /etc/sddm.conf;
+    // a later setting wins. It reads every file in a conf.d folder, whatever
+    // the name ends in: "autologin.conf.off" still logs someone in.
+    QStringList files;
+    for (const auto &folder : {QStringLiteral("/usr/lib/sddm/sddm.conf.d"), QStringLiteral("/etc/sddm.conf.d")}) {
+        const QDir dir(root + folder);
+        for (const auto &f : dir.entryList(QDir::Files, QDir::Name)) files << folder + "/" + f;
+    }
+    files << "/etc/sddm.conf";
+    Autologin result;
     for (const auto &path : files) {
-        QFile file(path);
+        QFile file(root + path);
         if (!file.open(QIODevice::ReadOnly)) continue;
         bool inAutologin = false;
         for (const auto &raw : QString::fromUtf8(file.readAll()).split('\n')) {
             const auto line = raw.trimmed();
             if (line.startsWith('[')) inAutologin = line == "[Autologin]";
-            else if (inAutologin && line.startsWith("User=")) user = line.mid(5).trimmed(); // later files win
+            else if (inAutologin && line.startsWith("User=")) {
+                result.user = line.mid(5).trimmed();
+                result.file = path;
+            }
         }
     }
-    return user;
+    if (result.user.isEmpty()) result.file.clear();
+    return result;
 }
 
-QString autologinFile(const QString &root) {
-    const QDir dir(root + "/etc/sddm.conf.d");
-    for (const auto &f : dir.entryList(QDir::Files, QDir::Name)) {
-        QFile file(dir.filePath(f));
-        if (file.open(QIODevice::ReadOnly) && file.readAll().contains("[Autologin]")) return "/etc/sddm.conf.d/" + f;
-    }
-    return {};
-}
+namespace {
 
 QStringList wrap(const QString &text, int width) {
     QStringList lines;
@@ -139,24 +141,21 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
     }
 
     // 3. Automatic login would drop kids into the parent's session.
-    const auto autologin = autologinUser(root);
-    if (!autologin.isEmpty() && !ready.contains(autologin)) {
-        const auto file = autologinFile(root);
+    const auto autologin = findAutologin(root);
+    if (!autologin.user.isEmpty() && !ready.contains(autologin.user)) {
+        // A file in a conf.d folder can be moved out; the main file is edited.
+        const bool inFolder = autologin.file.contains("/sddm.conf.d/");
         steps << Step{"Turn off automatic login",
                       QStringLiteral("The laptop opens %1's account by itself when it starts, so a kid would end up "
                                      "in yours. With this off, the login screen asks who's using it, and you'll "
-                                     "type your own password too: make sure it's one the kids don't know. The file "
-                                     "has to leave the folder: the login screen reads every file there. To undo it, "
-                                     "move the file back.").arg(autologin),
-                      {file.isEmpty() ? "# remove the [Autologin] section from the login screen's settings"
-                                      : "sudo mv " + file + " /etc/" + QFileInfo(file).fileName().section('.', 0, 0)
-                                            + "-sddm.conf.off   # out of the folder: renaming it isn't enough"}};
+                                     "type your own password too: make sure it's one the kids don't know. ").arg(autologin.user)
+                          + (inFolder ? QStringLiteral("The file has to leave the folder: the login screen reads every file "
+                                                       "there. To undo it, move the file back.")
+                                      : QStringLiteral("Delete the User= line under [Autologin] in this file.")),
+                      {inFolder ? "sudo mv " + autologin.file + " /etc/" + QFileInfo(autologin.file).fileName().section('.', 0, 0)
+                                      + "-sddm.conf.off   # out of the folder: renaming it isn't enough"
+                                : "sudoedit " + autologin.file}};
     }
-
-    // 5. The service.
-    const auto enabled = systemctl("is-enabled");
-    const auto active = systemctl("is-active");
-    const bool running = enabled == "enabled" && active == "active";
 
     // 3b. A login screen where kids can pick their own name.
     if (!QFileInfo::exists(root + "/etc/sddm.conf.d/zz-kidsomarchy-login.conf"))
@@ -167,6 +166,11 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                       "login service while you're logged in, as that closes your session. To go back, delete "
                       "the file.",
                       {"sudo install -Dm644 /usr/share/kidsomarchy/sddm-login.conf /etc/sddm.conf.d/zz-kidsomarchy-login.conf"}};
+
+    // 5. The service (checked first: the key step says to restart it).
+    const auto enabled = systemctl("is-enabled");
+    const auto active = systemctl("is-active");
+    const bool running = enabled == "enabled" && active == "active";
 
     // 4. The API key for Workshop. /etc/credstore is root-only, so this can
     // only be seen with sudo.
@@ -209,8 +213,8 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
             QStringList noisy;
             for (const auto &user : ready) {
                 const auto home = QString::fromLocal8Bit(getpwnam(user.toLocal8Bit().constData())->pw_dir);
-                if (QFileInfo(root + home + "/.config/systemd/user/omarchy-migrate-notify.service").symLinkTarget() != "/dev/null")
-                    noisy << user;
+                // Written only once every change has gone through.
+                if (!QFileInfo::exists(root + home + "/.local/state/kidsomarchy/desktop-quiet")) noisy << user;
             }
             if (!noisy.isEmpty())
                 steps << Step{"Quiet Omarchy's grown-up notifications for " + noisy.join(", "),

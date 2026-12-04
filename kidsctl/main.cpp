@@ -109,6 +109,12 @@ bool setPassword(const QString &user) {
 // about Omarchy's bundled extensions, which the kid policy blocks. Runs as the kid, so it
 // can only touch the kid's own files.
 bool quietKidDesktop(const QString &user, const QString &name, QString *error) {
+    // Never a system account, root included, whatever the settings say.
+    const struct passwd *kidPw = getpwnam(user.toLocal8Bit().constData());
+    if (!kidPw || kidPw->pw_uid < 1000) {
+        *error = "'" + user + "' isn't a kid's account; nothing changed";
+        return false;
+    }
     // The login screen shows an account's full name: make it the kid's name.
     if (QProcess::execute("usermod", {"-c", name, user}) != 0) {
         *error = "couldn't set " + user + "'s name on the login screen";
@@ -132,6 +138,9 @@ if [ -f "$HOME/.config/chromium-flags.conf" ]; then
 fi
 git config --global user.name >/dev/null 2>&1 || git config --global user.name "$1"
 git config --global user.email >/dev/null 2>&1 || git config --global user.email "$2@localhost"
+# Last, so it only exists when everything above went through.
+mkdir -p "$HOME/.local/state/kidsomarchy"
+touch "$HOME/.local/state/kidsomarchy/desktop-quiet"
 )SH";
     const struct passwd *pw = getpwnam(user.toLocal8Bit().constData());
     if (!pw) {
@@ -403,6 +412,7 @@ int main(int argc, char *argv[]) {
     if (args[0] == "desktop") {
         if (args.value(1) != "apply") return fail("usage: sudo kidsctl desktop apply");
         if (geteuid() != 0) return fail("this changes the kids' accounts, so it needs sudo");
+        if (cli.isSet(kid) && !settings.kid(cli.value(kid))) return fail("no kid named '" + cli.value(kid) + "'");
         int failures = 0;
         for (const auto &k : settings.kids()) {
             if (cli.isSet(kid) && k.user != cli.value(kid)) continue;

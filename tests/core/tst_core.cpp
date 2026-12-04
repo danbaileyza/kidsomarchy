@@ -8,6 +8,7 @@
 #include "models.h"
 #include "server.h"
 #include "programs.h"
+#include "setup.h"
 #include "settings.h"
 #include "workshop.h"
 
@@ -586,6 +587,33 @@ private slots:
         const auto managed = loadManaged(f.fileName());
         QCOMPARE(managed.value("/usr/bin/yt-dlp"), (QList<uid_t>{1001}));
         QVERIFY(managed.value("/usr/bin/ghostty").isEmpty());
+    }
+
+    void autologinFollowsSddmOrder() {
+        // Review finding: setup read the files in the wrong order and named
+        // the first file with an [Autologin] section, not the one that wins.
+        QTemporaryDir dir;
+        auto write = [&](const QString &path, const QByteArray &text) {
+            QDir().mkpath(QFileInfo(dir.path() + path).absolutePath());
+            QFile f(dir.path() + path);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(text);
+        };
+        write("/usr/lib/sddm/sddm.conf.d/default.conf", "[Autologin]\nUser=\n");
+        QCOMPARE(findAutologin(dir.path()).user, QString());
+        // A renamed file in conf.d still counts.
+        write("/etc/sddm.conf.d/autologin.conf.off", "[Autologin]\nUser=parent\n");
+        auto a = findAutologin(dir.path());
+        QCOMPARE(a.user, QStringLiteral("parent"));
+        QCOMPARE(a.file, QStringLiteral("/etc/sddm.conf.d/autologin.conf.off"));
+        // A later conf.d file clearing it wins.
+        write("/etc/sddm.conf.d/zz.conf", "[Autologin]\nUser=\n");
+        QCOMPARE(findAutologin(dir.path()).user, QString());
+        // /etc/sddm.conf comes last of all.
+        write("/etc/sddm.conf", "[Autologin]\nUser=parent\n");
+        a = findAutologin(dir.path());
+        QCOMPARE(a.user, QStringLiteral("parent"));
+        QCOMPARE(a.file, QStringLiteral("/etc/sddm.conf"));
     }
 
     void desktopTerminalSetting() {
