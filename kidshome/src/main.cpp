@@ -60,6 +60,7 @@ int main(int argc, char *argv[]) {
             paths.models = cli.value(dataDir) + "/models.json";
             paths.browser = cli.value(dataDir) + "/browser-policy.json";
             paths.games = cli.value(dataDir) + "/games.json";
+            paths.time = cli.value(dataDir) + "/usage.json";
         }
         if (cli.isSet(devUser)) user = cli.value(devUser);
     }

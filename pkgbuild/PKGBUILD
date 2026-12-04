@@ -46,6 +46,7 @@ package() {
   local b=build-release
   install -Dm755 $b/kidsd/kidsd "$pkgdir/usr/bin/kidsd"
   install -Dm755 $b/kidsctl/kidsctl "$pkgdir/usr/bin/kidsctl"
+  install -Dm755 $b/kidstime/kidstime "$pkgdir/usr/bin/kidstime"
   install -Dm755 $b/kidstv/kidstv "$pkgdir/usr/bin/kidstv"
   install -Dm755 $b/workshop/workshop "$pkgdir/usr/bin/workshop"
   install -Dm755 $b/kidshome/kidshome "$pkgdir/usr/bin/kidshome"
@@ -56,6 +57,7 @@ package() {
   install -Dm644 data/settings.example.json "$pkgdir/usr/share/kidsomarchy/settings.example.json"
 
   install -Dm644 systemd/kidsd.service "$pkgdir/usr/lib/systemd/system/kidsd.service"
+  install -Dm644 systemd/kidstime.service "$pkgdir/usr/lib/systemd/system/kidstime.service"
   install -Dm644 systemd/kidsomarchy.sysusers "$pkgdir/usr/lib/sysusers.d/kidsomarchy.conf"
   install -Dm644 pacman/kidsomarchy-programs.hook "$pkgdir/usr/share/libalpm/hooks/kidsomarchy-programs.hook"
 

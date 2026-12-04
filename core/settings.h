@@ -1,5 +1,7 @@
 #pragma once
 
+#include "screentime.h"
+
 #include <QJsonObject>
 #include <QList>
 #include <QString>
@@ -41,6 +43,7 @@ struct Kid {
     QJsonObject workshopOverrides;
     QJsonObject browserOverrides;
     QJsonObject desktopOverrides;
+    QJsonObject timeOverrides;
 };
 
 struct Video {
@@ -66,6 +69,7 @@ public:
     // The machine-wide browser settings with this kid's overrides applied.
     BrowserSettings browserFor(const QString &user) const;
     DesktopSettings desktopFor(const QString &user) const;
+    TimeSettings timeFor(const QString &user) const;
 
     QJsonObject json() const { return m_root; }
 
@@ -82,5 +86,6 @@ private:
     QList<Video> m_videos;
     BrowserSettings m_browser;
     DesktopSettings m_desktop;
+    TimeSettings m_time;
     const ModelCatalog *m_models = nullptr;
 };

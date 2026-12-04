@@ -98,6 +98,7 @@ bool Settings::loadJson(const QJsonObject &root, const ModelCatalog &models, QSt
         k.workshopOverrides = o.value("workshop").toObject();
         k.browserOverrides = o.value("browser").toObject();
         k.desktopOverrides = o.value("desktop").toObject();
+        k.timeOverrides = o.value("time").toObject();
         kids << k;
     }
 
@@ -146,9 +147,19 @@ bool Settings::loadJson(const QJsonObject &root, const ModelCatalog &models, QSt
             return fail(error, QStringLiteral("kid '%1': %2").arg(k.user, kidError));
     }
 
+    TimeSettings time;
+    if (!TimeSettings::parse(root.value("time").toObject(), time, error)) return false;
+    for (const auto &k : kids) {
+        TimeSettings scratch = time;
+        QString kidError;
+        if (!TimeSettings::parse(k.timeOverrides, scratch, &kidError))
+            return fail(error, QStringLiteral("kid '%1': %2").arg(k.user, kidError));
+    }
+
     m_root = root;
     m_browser = browser;
     m_desktop = desktop;
+    m_time = time;
     m_kids = kids;
     m_workshop = workshop;
     m_videos = videos;
@@ -171,6 +182,12 @@ WorkshopSettings Settings::workshopFor(const QString &user) const {
 BrowserSettings Settings::browserFor(const QString &user) const {
     BrowserSettings out = m_browser;
     if (const auto *k = kid(user)) BrowserSettings::parse(k->browserOverrides, out, nullptr);
+    return out;
+}
+
+TimeSettings Settings::timeFor(const QString &user) const {
+    TimeSettings out = m_time;
+    if (const auto *k = kid(user)) TimeSettings::parse(k->timeOverrides, out, nullptr);
     return out;
 }
 

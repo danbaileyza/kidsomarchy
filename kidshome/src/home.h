@@ -20,6 +20,8 @@ class Home : public QObject {
     Q_PROPERTY(QVariantList sites READ sites NOTIFY changed)
     // [{id, name, emoji, note}]: the installed games this kid may play.
     Q_PROPERTY(QVariantList games READ games NOTIFY changed)
+    // Minutes of screen time left today; -1 when there's no limit.
+    Q_PROPERTY(int minutesLeft READ minutesLeft NOTIFY changed)
 
 public:
     // Where the parent's settings and Kids Omarchy's data live. Both are
@@ -29,6 +31,7 @@ public:
         QString models = QStringLiteral("/usr/share/kidsomarchy/models.json");
         QString browser = QStringLiteral("/usr/share/kidsomarchy/browser-policy.json");
         QString games = QStringLiteral("/usr/share/kidsomarchy/games.json");
+        QString time = QStringLiteral("/var/lib/kidsomarchy-time/usage.json");
     };
 
     Home(QString socketPath, qint64 serverUid, Paths paths, QString user, QObject *parent = nullptr);
@@ -42,6 +45,7 @@ public:
     QString opens() const { return m_opens; }
     QVariantList sites() const { return m_sites; }
     QVariantList games() const { return m_games; }
+    int minutesLeft() const { return m_minutesLeft; }
 
     // One of: tv, workshop, browser, logout. Anything else is ignored.
     Q_INVOKABLE void open(const QString &what);
@@ -72,5 +76,6 @@ private:
     QString m_user;
     QVariantList m_sites;
     QVariantList m_games;
+    int m_minutesLeft = -1;
     QHash<QString, QString> m_gameCommands; // id -> program, for the games shown
 };

@@ -196,6 +196,30 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                       "spending and chats.",
                       {"sudo systemctl enable --now kidsd"}};
 
+    // 5b. Screen time.
+    bool anyLimit = false;
+    if (settingsOk)
+        for (const auto &k : settings.kids())
+            anyLimit = anyLimit || settings.timeFor(k.user).dailyMinutes > 0 || settings.timeFor(k.user).weekendMinutes > 0;
+    {
+        QProcess p;
+        p.start("systemctl", {"is-enabled", "kidstime.service"});
+        p.waitForFinished(5000);
+        const bool timeOn = QString::fromUtf8(p.readAllStandardOutput()).trimmed() == "enabled";
+        if (!anyLimit && settingsOk && !settings.kids().isEmpty())
+            steps << Step{"Choose how long each kid may use the computer each day",
+                          "Screen time counts the minutes a kid is logged in with their screen showing. They get "
+                          "warnings at 10, 5 and 1 minute left, then they're logged out. Kids Home shows the time "
+                          "left. Give extra time on the day with: sudo kidsctl time add 30 --kid NAME. Use a "
+                          "different number at weekends with time.weekend_minutes.",
+                          {"sudo kidsctl set time.daily_minutes 120 --kid ACCOUNT"}};
+        if (!timeOn)
+            steps << Step{"Start the screen time service",
+                          "It runs as root, because only root may log someone out, and only counts, warns and logs "
+                          "out kids who have a limit set.",
+                          {"sudo systemctl enable --now kidstime"}};
+    }
+
     // 6. The blocks, once the kids have accounts.
     if (!ready.isEmpty()) {
         QStringList noPolicy;

@@ -23,6 +23,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser apply` writes it; checked in a real kid account: YouTube blocked, other sites open, the parent unaffected |
 | Adding kids and videos | `kidsctl kid add` and `kidsctl video add` (any YouTube link); no playlists, channels or "ask for a video" queue yet |
 | No terminal for kids (`desktop.terminal`, off by default, on per kid) | `sudo kidsctl programs apply` blocks the terminal apps per kid; other ways to run commands aren't covered |
+| Screen time (`time.daily_minutes` per kid: warnings, then log-out; `kidsctl time add` for extra) | Built; checked with tests and a dry run against this laptop's logind, not yet with a real kid session |
 | Transcripts and flags for parents | `sudo kidsctl transcripts [--flags]`; no notification yet |
 | `yt-dlp` (installed by Omarchy; what lets `mpv` play YouTube links) | `sudo kidsctl programs apply` blocks it per kid (checked in a real kid account), and a pacman hook keeps it blocked after updates. A kid who downloads their own copy gets around it |
 
@@ -57,7 +58,7 @@ after each step, or any time. The steps, in order:
 - **Turn on the blocks:** `sudo kidsctl browser apply`, `sudo kidsctl programs apply`
 - **Add videos:** `sudo kidsctl video add <YouTube link> --title "..." [--kid jamie]`
 
-The package installs `kidsd`, `kidsctl`, `kidshome`, `kidstv` and `workshop`, the
+The package installs `kidsd`, `kidstime`, `kidsctl`, `kidshome`, `kidstv` and `workshop`, the
 service and its `kidsd` account, launcher entries, and a pacman hook that
 re-applies the blocks after updates. Kids TV and Workshop are release builds:
 no `--dev` switches, and they trust only the `kidsd` account.
@@ -81,6 +82,10 @@ kidsctl set browser.allow nasa.gov,ducksters.com --kid jamie
 sudo kidsctl browser apply                       # write the Chromium policies
 kidsctl browser status
 
+kidsctl set time.daily_minutes 90 --kid alex   # screen time per day (off by default)
+kidsctl set time.weekend_minutes 150 --kid alex # weekends (default: the same)
+kidsctl time                                     # today's use for each kid
+sudo kidsctl time add 30 --kid alex            # extra time, today only
 kidsctl set desktop.games gcompris,ktuberling --kid alex   # her Games page (default: every installed game)
 kidsctl set desktop.terminal true --kid sam      # a terminal for sam (off by default)
 sudo kidsctl programs apply                      # block yt-dlp, and terminals where off

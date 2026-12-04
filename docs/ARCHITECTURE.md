@@ -392,6 +392,35 @@ with a test:
 - Workshop removed every `**` from replies, which broke code such as
   `side ** 2`. Only bold markers around words are removed now.
 
+## Screen time
+
+`time.daily_minutes` (machine-wide, or per kid with `--kid`) is how long a
+kid may be logged in each day; `time.weekend_minutes` sets Saturdays and
+Sundays apart. No limit unless set.
+
+`kidstime` is a separate service that runs as **root**, because only root may
+end another account's session; kidsd stays unprivileged. Every 30 seconds it
+asks logind for sessions, and for each kid with a session on this computer's
+seat that's on screen (logind's Active: the foreground console) it adds the
+time since the last check. A gap over 90 seconds (the laptop asleep) isn't
+counted. It warns in the kid's session (notify-send, run as the kid) at 10,
+5 and 1 minute left, saying how long is really left; at zero it says "Time's
+up for today!" and a minute later runs `loginctl terminate-user`. Logging in
+again that day gets the same minute. Today's use is kept in
+`/var/lib/kidsomarchy-time/usage.json`, readable by everyone (Kids Home shows
+"⏱ 45 min left today") and writable only by root; a new day starts at zero.
+
+`kidsctl time` shows today's use; `sudo kidsctl time add 30 --kid jamie` gives
+extra time for today. kidstime reloads the file before each check, so extra
+time counts within 30 seconds.
+
+**Known limits.** Omarchy's lock screen doesn't tell logind it's locked, so a
+locked screen still counts: kids should log out when they're done. Unsaved
+work is lost at log-out, which is why the warnings say to save. Checked with
+tests and a dry run against this laptop's own logind (it counted the session,
+warned, said time's up and would have logged out); the real log-out and the
+notifications as a kid haven't run yet.
+
 ## Kids Home and a quiet desktop
 
 **Kids Home** (`kidshome`) is what a kid sees after logging in: "Hi Alex!"

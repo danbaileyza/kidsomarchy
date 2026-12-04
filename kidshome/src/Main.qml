@@ -102,6 +102,18 @@ ApplicationWindow {
             wrapMode: Text.WordWrap
         }
 
+        Label {
+            Layout.fillWidth: true
+            Layout.topMargin: -16
+            horizontalAlignment: Text.AlignHCenter
+            visible: home.status === "ready" && home.minutesLeft >= 0
+            text: home.minutesLeft === 0 ? qsTr("⏱ Time's up for today")
+                : home.minutesLeft >= 120 ? qsTr("⏱ %1 h %2 min left today").arg(Math.floor(home.minutesLeft / 60)).arg(home.minutesLeft % 60)
+                : qsTr("⏱ %1 min left today").arg(home.minutesLeft)
+            font.pixelSize: window.young ? 26 : 22
+            color: home.minutesLeft <= 10 ? "#f7768e" : "#c0caf5"
+        }
+
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true

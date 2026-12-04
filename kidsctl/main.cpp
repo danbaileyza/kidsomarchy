@@ -15,6 +15,7 @@
 #include "programs.h"
 #include "setup.h"
 #include "models.h"
+#include "screentime.h"
 #include "settings.h"
 
 #include <QCommandLineParser>
@@ -187,6 +188,14 @@ QJsonValue parseValue(const QString &key, const QString &text) {
         if (text == "false" || text == "off" || text == "no") return false;
         return QJsonValue::Undefined;
     }
+    if (key == "daily_minutes" || key == "weekend_minutes") {
+        // "off" lifts the limit; weekend "same" goes back to the daily one.
+        if (text == "off" || text == "none") return key == "weekend_minutes" ? QJsonValue(-1) : QJsonValue(0);
+        if (key == "weekend_minutes" && text == "same") return -1;
+        bool ok = false;
+        const int v = text.toInt(&ok);
+        return ok ? QJsonValue(v) : QJsonValue::Undefined;
+    }
     if (key == "daily_budget_usd") {
         bool ok = false;
         const double v = text.toDouble(&ok);
@@ -224,13 +233,14 @@ int main(int argc, char *argv[]) {
     QCommandLineOption dryRun("dry-run", "Show what browser apply or programs apply would do.");
     QCommandLineOption programRoot("program-root", "programs: look for the programs under this folder (for testing).", "dir");
     QCommandLineOption stateDir("state", "kidsd state directory.", "dir", "/var/lib/kidsomarchy");
+    QCommandLineOption timeState("time-state", "Screen-time state directory.", "dir", "/var/lib/kidsomarchy-time");
     QCommandLineOption days("days", "transcripts: how many days back (default 1, today).", "n", "1");
     QCommandLineOption kidName("name", "kid add: the name shown in the apps.", "name");
     QCommandLineOption videoTitle("title", "video add: the title shown on the Kids TV shelf.", "text");
     QCommandLineOption kidAge("age", "kid add: the kid's age (3 to 17).", "years");
     QCommandLineOption flagsOnly("flags", "transcripts: only what Workshop flagged for a grown-up, and refusals.");
-    cli.addOptions({kid, kidName, kidAge, videoTitle, settingsPath, modelsPath, browserData, policyDir, dryRun, programRoot, stateDir, days, flagsOnly});
-    cli.addPositionalArgument("command", "setup | kid add USER --name NAME --age N | kid remove USER | video add LINK --title TEXT [--kid USER] | models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | desktop apply | transcripts");
+    cli.addOptions({timeState, kid, kidName, kidAge, videoTitle, settingsPath, modelsPath, browserData, policyDir, dryRun, programRoot, stateDir, days, flagsOnly});
+    cli.addPositionalArgument("command", "setup | kid add USER --name NAME --age N | kid remove USER | video add LINK --title TEXT [--kid USER] | models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | desktop apply | time [add MINUTES --kid USER] | transcripts");
     cli.process(app);
 
     const auto args = cli.positionalArguments();
@@ -409,6 +419,40 @@ int main(int argc, char *argv[]) {
     BrowserPolicy browser;
     if (!browser.load(cli.value(browserData), &error)) return fail(error);
 
+    if (args[0] == "time") {
+        const auto path = cli.value(timeState) + "/usage.json";
+        TimeLedger ledger(path);
+        const auto today = QDate::currentDate();
+        if (!ledger.load(today)) return fail("cannot read " + path);
+        if (args.value(1) == "add") {
+            // Extra time for today only, for one kid.
+            bool ok = false;
+            const int minutes = args.value(2).toInt(&ok);
+            if (args.size() != 3 || !ok || minutes < 1 || minutes > 600 || !cli.isSet(kid))
+                return fail("usage: sudo kidsctl time add MINUTES --kid USER   (1 to 600 minutes, today only)");
+            if (!settings.kid(cli.value(kid))) return fail("no kid named '" + cli.value(kid) + "'");
+            ledger.addBonus(cli.value(kid), minutes);
+            if (!ledger.save()) return fail("cannot write " + path + " (try sudo)");
+            out << "Added " << minutes << " minutes for " << cli.value(kid) << " today.\n";
+            return 0;
+        }
+        if (args.size() != 1) return fail("usage: kidsctl time | sudo kidsctl time add MINUTES --kid USER");
+        for (const auto &k : settings.kids()) {
+            const int limit = settings.timeFor(k.user).minutesFor(today);
+            const int used = int(ledger.usedSeconds(k.user) / 60);
+            out << k.name << " (" << k.user << "): " << used << " min used today";
+            if (limit <= 0) out << ", no limit";
+            else {
+                const auto left = ledger.remainingSeconds(k.user, limit);
+                out << " of " << limit;
+                if (ledger.bonusMinutes(k.user)) out << " + " << ledger.bonusMinutes(k.user) << " extra";
+                out << ", " << (left > 0 ? QString::number((left + 59) / 60) + " min left" : QStringLiteral("time's up"));
+            }
+            out << "\n";
+        }
+        return 0;
+    }
+
     if (args[0] == "desktop") {
         if (args.value(1) != "apply") return fail("usage: sudo kidsctl desktop apply");
         if (geteuid() != 0) return fail("this changes the kids' accounts, so it needs sudo");
@@ -459,6 +503,8 @@ int main(int argc, char *argv[]) {
                 << "  browser.block_groups       " << b.blockGroups.join(",") << "\n"
                 << "  browser.extra_block        " << b.extraBlock.join(",") << "\n"
                 << "  browser.allow              " << b.allow.join(",") << "\n"
+                << "  time.daily_minutes         " << (settings.timeFor(user).dailyMinutes ? QString::number(settings.timeFor(user).dailyMinutes) : QStringLiteral("off (no limit)")) << "\n"
+                << "  time.weekend_minutes       " << (settings.timeFor(user).weekendMinutes < 0 ? QStringLiteral("same") : QString::number(settings.timeFor(user).weekendMinutes)) << "\n"
                 << "  desktop.terminal           " << (settings.desktopFor(user).terminal ? "true" : "false") << "\n"
                 << "  desktop.games              "
                 << (settings.desktopFor(user).gamesSet ? settings.desktopFor(user).games.join(",") : QStringLiteral("(every installed game)"))
@@ -468,11 +514,11 @@ int main(int argc, char *argv[]) {
     }
 
     if (args[0] == "set") {
-        if (args.size() != 3) return fail("usage: kidsctl set workshop.KEY|browser.KEY|desktop.KEY VALUE [--kid USER]");
+        if (args.size() != 3) return fail("usage: kidsctl set workshop.KEY|browser.KEY|desktop.KEY|time.KEY VALUE [--kid USER]");
         const auto path = args[1];
         const auto section = path.section('.', 0, 0);
-        if (section != "workshop" && section != "browser" && section != "desktop")
-            return fail("only workshop.*, browser.* and desktop.* settings can be set so far");
+        if (section != "workshop" && section != "browser" && section != "desktop" && section != "time")
+            return fail("only workshop.*, browser.*, desktop.* and time.* settings can be set so far");
         const auto key = path.section('.', 1);
         const auto value = parseValue(key, args[2]);
         if (value.isUndefined()) return fail(QStringLiteral("'%1' is not a valid value for %2").arg(args[2], path));

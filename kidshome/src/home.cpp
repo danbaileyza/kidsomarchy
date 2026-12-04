@@ -10,6 +10,7 @@
 
 #include "browserpolicy.h"
 #include "models.h"
+#include "screentime.h"
 #include "settings.h"
 
 #include <pwd.h>
@@ -92,6 +93,16 @@ void Home::loadSites() {
             sites << QVariantMap{{"host", site.host}, {"name", site.name}, {"emoji", site.emoji}};
     }
     m_sites = sites;
+    // Screen time left, from the file kidstime keeps (read-only here).
+    m_minutesLeft = -1;
+    if (ok) {
+        const int limit = settings.timeFor(m_user).minutesFor(QDate::currentDate());
+        if (limit > 0) {
+            TimeLedger ledger(m_paths.time);
+            ledger.load();
+            m_minutesLeft = int(qMax<qint64>(0, (ledger.remainingSeconds(m_user, limit) + 59) / 60));
+        }
+    }
     if (ok) {
         const auto desktop = settings.desktopFor(m_user);
         loadGames(desktop.games, desktop.gamesSet);

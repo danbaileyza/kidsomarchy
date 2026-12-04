@@ -1,0 +1,39 @@
+[Unit]
+Description=Kids Omarchy screen time (counts kids' time logged in, logs them out when it's up)
+After=systemd-logind.service
+
+[Service]
+# Root, because only root may end another account's session. It runs only
+# loginctl, runuser (to show a notification as the kid) and notify-send.
+ExecStart=/usr/bin/kidstime
+# Today's use. Everyone may read it: Kids Home shows the time left.
+StateDirectory=kidsomarchy-time
+StateDirectoryMode=0755
+UMask=0022
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Read-only rather than hidden: notifications go through the kid's session
+# bus in /run/user/<uid>.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+MemoryMax=128M
+TasksMax=32
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

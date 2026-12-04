@@ -633,6 +633,88 @@ private slots:
         QCOMPARE(a.file, QStringLiteral("/etc/sddm.conf"));
     }
 
+    void screenTimeCountsAndLogsOut() {
+        QTemporaryDir dir;
+        TimeLedger ledger(dir.filePath("usage.json"));
+        const QDate today(2026, 12, 7); // a Monday
+        QVERIFY(ledger.load(today));
+        QStringList said, loggedOut;
+        Timekeeper keeper(&ledger, {[&](const QString &u, const QString &t, const QString &) { said << u + ": " + t; },
+                                    [&](const QString &u) { loggedOut << u; }});
+        QDateTime now(today, QTime(15, 0));
+        const QHash<QString, int> limits{{"jamie", 12}, {"sam", 0}};
+        const QList<KidSession> onScreen{{"1", "jamie", true, true}, {"2", "sam", true, true}};
+        auto run = [&](int seconds, const QList<KidSession> &s) {
+            for (int t = 0; t < seconds; t += 30) {
+                now = now.addSecs(30);
+                keeper.tick(now, s, limits);
+            }
+        };
+        keeper.tick(now, onScreen, limits); // the first tick only starts the clock
+        run(60, onScreen);
+        QCOMPARE(ledger.usedSeconds("jamie"), 60);
+        // A session in the background (the parent's on screen) doesn't count.
+        run(120, {{"1", "jamie", false, true}});
+        QCOMPARE(ledger.usedSeconds("jamie"), 60);
+        // Nor does a remote one.
+        run(60, {{"3", "jamie", true, false}});
+        QCOMPARE(ledger.usedSeconds("jamie"), 60);
+        // A long gap (the laptop asleep) isn't counted either.
+        now = now.addSecs(3600);
+        keeper.tick(now, onScreen, limits);
+        QCOMPARE(ledger.usedSeconds("jamie"), 60);
+        // 12 minutes allowed: warnings at 10, 5 and 1 minute left, once each.
+        run(60, onScreen);
+        QCOMPARE(said, QStringList{"jamie: 10 minutes left"});
+        run(300, onScreen);
+        QCOMPARE(said.last(), QStringLiteral("jamie: 5 minutes left"));
+        run(240, onScreen);
+        QCOMPARE(said.last(), QStringLiteral("jamie: 1 minute left"));
+        QCOMPARE(said.size(), 3);
+        // Time's up, then logged out a minute later; sam has no limit.
+        run(60, onScreen);
+        QCOMPARE(said.last(), QStringLiteral("jamie: Time's up for today!"));
+        QVERIFY(loggedOut.isEmpty());
+        run(60, onScreen);
+        QCOMPARE(loggedOut, QStringList{"jamie"});
+        // Logging in again that day: told again, out again after a minute.
+        run(30, {});
+        said.clear();
+        loggedOut.clear();
+        run(30, onScreen);
+        QCOMPARE(said, QStringList{"jamie: Time's up for today!"});
+        run(60, onScreen);
+        QCOMPARE(loggedOut, QStringList{"jamie"});
+        // Extra time from a parent lets her back in.
+        QVERIFY(ledger.save());
+        TimeLedger parent(dir.filePath("usage.json"));
+        QVERIFY(parent.load(today));
+        parent.addBonus("jamie", 15);
+        QVERIFY(parent.save());
+        QVERIFY(ledger.load(today));
+        QVERIFY(ledger.remainingSeconds("jamie", 12) > 10 * 60);
+        // A new day starts at zero.
+        QVERIFY(ledger.load(today.addDays(1)));
+        QCOMPARE(ledger.usedSeconds("jamie"), 0);
+        QCOMPARE(ledger.bonusMinutes("jamie"), 0);
+    }
+
+    void screenTimeSettings() {
+        TimeSettings t;
+        QString error;
+        QVERIFY(TimeSettings::parse(parse(R"({"daily_minutes": 90, "weekend_minutes": 150})"), t, &error));
+        QCOMPARE(t.minutesFor(QDate(2026, 12, 7)), 90);  // Monday
+        QCOMPARE(t.minutesFor(QDate(2026, 12, 12)), 150); // Saturday
+        // Bad values are refused and change nothing.
+        QVERIFY(!TimeSettings::parse(parse(R"({"daily_minutes": "90"})"), t, &error));
+        QVERIFY(!TimeSettings::parse(parse(R"({"daily_minutes": 90.5})"), t, &error));
+        QVERIFY(!TimeSettings::parse(parse(R"({"daily_minutes": -5})"), t, &error));
+        QVERIFY(!TimeSettings::parse(parse(R"({"daily_minutes": 2000})"), t, &error));
+        QCOMPARE(t.dailyMinutes, 90);
+        TimeSettings none;
+        QCOMPARE(none.minutesFor(QDate(2026, 12, 7)), 0); // no limit unless set
+    }
+
     void desktopTerminalSetting() {
         ModelCatalog models;
         QVERIFY(models.load(QStringLiteral(SOURCE_ROOT "/data/models.json")));

@@ -5,6 +5,6 @@ QT += core network
 QT -= gui
 TARGET = kidscore
 
-HEADERS += browserpolicy.h anthropic.h identity.h ledger.h models.h settings.h workshop.h
-SOURCES += browserpolicy.cpp anthropic.cpp identity.cpp ledger.cpp models.cpp settings.cpp workshop.cpp
+HEADERS += screentime.h browserpolicy.h anthropic.h identity.h ledger.h models.h settings.h workshop.h
+SOURCES += screentime.cpp browserpolicy.cpp anthropic.cpp identity.cpp ledger.cpp models.cpp settings.cpp workshop.cpp
 RESOURCES += core.qrc

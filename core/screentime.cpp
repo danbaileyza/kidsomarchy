@@ -1,0 +1,125 @@
+#include "screentime.h"
+
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <QSet>
+
+#include <limits>
+
+int TimeSettings::minutesFor(const QDate &day) const {
+    const bool weekend = day.dayOfWeek() >= 6;
+    return weekend && weekendMinutes >= 0 ? weekendMinutes : dailyMinutes;
+}
+
+bool TimeSettings::parse(const QJsonObject &o, TimeSettings &result, QString *error) {
+    TimeSettings out = result;
+    auto minutes = [&](const char *key, int *target) {
+        if (!o.contains(key)) return true;
+        const auto v = o.value(key);
+        // Whole minutes, up to a day. A typo must not quietly lift the limit.
+        if (!v.isDouble() || v.toDouble() != double(v.toInt()) || v.toInt() < 0 || v.toInt() > 24 * 60) {
+            if (error) *error = QStringLiteral("time.%1 must be a whole number of minutes from 0 to 1440").arg(key);
+            return false;
+        }
+        *target = v.toInt();
+        return true;
+    };
+    if (!minutes("daily_minutes", &out.dailyMinutes) || !minutes("weekend_minutes", &out.weekendMinutes)) return false;
+    result = out;
+    return true;
+}
+
+TimeLedger::TimeLedger(QString path) : m_path(std::move(path)) {}
+
+bool TimeLedger::load(const QDate &today) {
+    m_day = today;
+    m_used.clear();
+    m_bonus.clear();
+    QFile file(m_path);
+    if (!file.exists()) return true;
+    if (!file.open(QIODevice::ReadOnly)) return false;
+    const auto root = QJsonDocument::fromJson(file.readAll()).object();
+    // Another day's file counts for nothing today.
+    if (QDate::fromString(root.value("day").toString(), Qt::ISODate) != today) return true;
+    const auto kids = root.value("kids").toObject();
+    for (auto it = kids.begin(); it != kids.end(); ++it) {
+        const auto k = it.value().toObject();
+        m_used.insert(it.key(), qMax<qint64>(0, qint64(k.value("seconds").toDouble())));
+        m_bonus.insert(it.key(), qMax(0, k.value("bonus_minutes").toInt()));
+    }
+    return true;
+}
+
+bool TimeLedger::save() const {
+    QJsonObject kids;
+    QSet<QString> users;
+    for (auto it = m_used.cbegin(); it != m_used.cend(); ++it) users.insert(it.key());
+    for (auto it = m_bonus.cbegin(); it != m_bonus.cend(); ++it) users.insert(it.key());
+    for (const auto &user : users)
+        kids.insert(user, QJsonObject{{"seconds", double(m_used.value(user))}, {"bonus_minutes", m_bonus.value(user)}});
+    QSaveFile file(m_path);
+    if (!file.open(QIODevice::WriteOnly)) return false;
+    // Kids Home shows the time left, so everyone may read it; nothing secret.
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther);
+    file.write(QJsonDocument(QJsonObject{{"day", m_day.toString(Qt::ISODate)}, {"kids", kids}}).toJson());
+    return file.commit();
+}
+
+qint64 TimeLedger::remainingSeconds(const QString &user, int limitMinutes) const {
+    if (limitMinutes <= 0) return std::numeric_limits<qint64>::max();
+    return qint64(limitMinutes + bonusMinutes(user)) * 60 - usedSeconds(user);
+}
+
+void Timekeeper::tick(const QDateTime &now, const QList<KidSession> &sessions, const QHash<QString, int> &limits) {
+    qint64 elapsed = m_last.isValid() ? m_last.secsTo(now) : 0;
+    if (elapsed < 0 || elapsed > maxTickSeconds) elapsed = 0;
+    m_last = now;
+
+    for (auto it = limits.cbegin(); it != limits.cend(); ++it) {
+        const auto &user = it.key();
+        const int limit = it.value();
+        bool onScreen = false, loggedIn = false;
+        for (const auto &s : sessions) {
+            if (s.user != user || !s.local) continue;
+            loggedIn = true;
+            onScreen = onScreen || s.active;
+        }
+        if (onScreen) m_ledger->addSeconds(user, elapsed);
+        if (!loggedIn) {
+            m_timeUpAt.remove(user);
+            m_lastRemaining.remove(user);
+            continue;
+        }
+        if (limit <= 0) continue;
+
+        const qint64 remaining = m_ledger->remainingSeconds(user, limit);
+        const qint64 before = m_lastRemaining.value(user, std::numeric_limits<qint64>::max());
+        m_lastRemaining.insert(user, remaining);
+
+        if (remaining > 0) {
+            m_timeUpAt.remove(user); // extra time was added
+            // Warn when passing 10, 5 and 1 minute left, saying how long is
+            // really left (a kid logging in with 3 minutes hears "3").
+            for (const int minutes : {10, 5, 1}) {
+                if (before > minutes * 60 && remaining <= minutes * 60) {
+                    const qint64 left = (remaining + 59) / 60;
+                    m_actions.notify(user,
+                                     left == 1 ? QStringLiteral("1 minute left") : QStringLiteral("%1 minutes left").arg(left),
+                                     QStringLiteral("Time to finish what you're doing and save it."));
+                    break;
+                }
+            }
+            continue;
+        }
+        if (!m_timeUpAt.contains(user)) {
+            m_timeUpAt.insert(user, now);
+            m_actions.notify(user, QStringLiteral("Time's up for today!"),
+                             QStringLiteral("You'll be logged out in a minute. See you tomorrow!"));
+        } else if (m_timeUpAt.value(user).secsTo(now) >= graceSeconds) {
+            m_actions.logOut(user);
+            m_timeUpAt.insert(user, now); // try again after another minute if they're still here
+        }
+    }
+}
