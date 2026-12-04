@@ -407,7 +407,11 @@ its first login (keybindings, git, coding agent, Wi-Fi, fingerprint, updates)
 and later reminders after each Omarchy update. `kidsctl desktop apply` (and
 `kid add`, for new kids) runs as each kid and switches off the two
 update-reminder user services, marks the agent and fingerprint invitations as
-done, and gives git a name so the git prompt has nothing to ask. The welcome
+done, gives git a name so the git prompt has nothing to ask, and removes the
+`--load-extension` line from the kid's `chromium-flags.conf`. That line loads
+Omarchy's bundled extensions (copy-url, yt-dlp, WhatsApp); the kid policy
+blocks extensions, so a kid's Chromium showed an error for each before
+opening. The welcome
 (keybindings) and "updates available" toasts of the very first login still
 show once: they're part of Omarchy's first-run, which also does setup the
 account needs.

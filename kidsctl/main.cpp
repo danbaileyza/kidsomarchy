@@ -104,8 +104,9 @@ bool setPassword(const QString &user) {
 }
 
 // Quiets Omarchy's grown-up prompts in a kid's account: the reminders after
-// system updates (kids can't run updates), and the invitations to choose a
-// coding agent, set up a fingerprint and set up git. Runs as the kid, so it
+// system updates (kids can't run updates), the invitations to choose a
+// coding agent, set up a fingerprint and set up git, and Chromium's errors
+// about Omarchy's bundled extensions, which the kid policy blocks. Runs as the kid, so it
 // can only touch the kid's own files.
 bool quietKidDesktop(const QString &user, const QString &name, QString *error) {
     // The login screen shows an account's full name: make it the kid's name.
@@ -123,6 +124,12 @@ for unit in omarchy-migrate-notify.service omarchy-update-user-notify.service; d
   ln -sfn /dev/null "$HOME/.config/systemd/user/$unit"
 done
 touch "$HOME/.local/state/omarchy/done/agent-setup-invitation" "$HOME/.local/state/omarchy/done/fingerprint-setup-invitation"
+# Omarchy's Chromium flags load its bundled extensions (copy-url, yt-dlp,
+# WhatsApp). The kid policy blocks extensions, so Chromium greets the kid
+# with an error for each; kids don't need them, so don't ask for them.
+if [ -f "$HOME/.config/chromium-flags.conf" ]; then
+  sed -i '/^--load-extension=/d' "$HOME/.config/chromium-flags.conf"
+fi
 git config --global user.name >/dev/null 2>&1 || git config --global user.name "$1"
 git config --global user.email >/dev/null 2>&1 || git config --global user.email "$2@localhost"
 )SH";
@@ -409,7 +416,8 @@ int main(int argc, char *argv[]) {
                 ++failures;
                 continue;
             }
-            out << k.user << ": shown as " << k.name << " at login, update reminders off, setup invitations dismissed\n";
+            out << k.user << ": shown as " << k.name << " at login, update reminders off, setup invitations dismissed, "
+                   "no extension errors in Chromium\n";
         }
         return failures ? 1 : 0;
     }
