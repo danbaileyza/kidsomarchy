@@ -1,0 +1,9 @@
+[SddmGreeterTheme]
+Name=Kids Omarchy
+Description=Omarchy's login screen with a choice of who's logging in
+Author=Kids Omarchy
+Type=sddm-theme
+Version=1.0
+QtVersion=6
+MainScript=Main.qml
+ConfigFile=theme.conf

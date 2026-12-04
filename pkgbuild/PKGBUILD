@@ -8,7 +8,8 @@ arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-webengine' 'acl' 'systemd')
 makedepends=('gcc' 'make')
-optdepends=('chromium: the browser the kid policy is written for')
+optdepends=('chromium: the browser the kid policy is written for'
+            'sddm: the login screen with names')
 options=('!debug')
 install=kidsomarchy.install
 source=()
@@ -63,6 +64,12 @@ package() {
   install -Dm644 kidshome/pkgbuild/kidshome.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/kidshome.svg"
   # Starts at every login; closes at once unless it's a kid's account.
   install -Dm644 kidshome/pkgbuild/kidshome-autostart.desktop "$pkgdir/etc/xdg/autostart/kidshome.desktop"
+
+  # The login screen with names; switched on by the parent (kidsctl setup).
+  install -Dm644 login/Main.qml "$pkgdir/usr/share/sddm/themes/kidsomarchy/Main.qml"
+  install -Dm644 login/metadata.desktop "$pkgdir/usr/share/sddm/themes/kidsomarchy/metadata.desktop"
+  install -Dm644 login/theme.conf "$pkgdir/usr/share/sddm/themes/kidsomarchy/theme.conf"
+  install -Dm644 login/sddm.conf "$pkgdir/usr/share/kidsomarchy/sddm-login.conf"
 
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

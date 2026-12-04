@@ -412,6 +412,19 @@ done, and gives git a name so the git prompt has nothing to ask. The welcome
 show once: they're part of Omarchy's first-run, which also does setup the
 account needs.
 
+## The login screen
+
+Omarchy's login screen (its SDDM theme) has only a password box and always
+logs in the last account used, so a kid can't log in by themselves. Kids
+Omarchy ships an SDDM theme in the same look that shows everyone's name:
+Left/Right, Tab or a click picks one, then the password and Enter. It starts
+the same uwsm-managed Hyprland session Omarchy's does. It's switched on by
+copying `/usr/share/kidsomarchy/sddm-login.conf` to
+`/etc/sddm.conf.d/zz-kidsomarchy-login.conf`, which sorts after Omarchy's
+`99-omarchy-login.conf`; deleting it goes back. Checked in an off-screen
+harness with stand-in users; not yet on the real login screen. Names come
+from each account's full name, which `kid add` and `desktop apply` set.
+
 ## Fourth review (2026-12-04)
 
 Pi (as before) reviewed `6327a18..11a9000`: the terminal setting, the setup

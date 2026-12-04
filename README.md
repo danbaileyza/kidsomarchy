@@ -49,6 +49,7 @@ after each step, or any time. The steps, in order:
 - **Add each kid:** `sudo kidsctl kid add jamie --name Jamie --age 7`
 - **Create their accounts:** ordinary accounts, not admins
 - **Turn off automatic login,** so a kid doesn't land in your account
+- **Switch to the login screen with names,** so kids can pick their own
 - **Add your Anthropic API key** for Workshop (Kids TV works without it)
 - **Start the service:** `sudo systemctl enable --now kidsd`
 - **Finish Omarchy's setup** inside each kid's account

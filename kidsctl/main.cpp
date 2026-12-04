@@ -108,8 +108,16 @@ bool setPassword(const QString &user) {
 // coding agent, set up a fingerprint and set up git. Runs as the kid, so it
 // can only touch the kid's own files.
 bool quietKidDesktop(const QString &user, const QString &name, QString *error) {
+    // The login screen shows an account's full name: make it the kid's name.
+    if (QProcess::execute("usermod", {"-c", name, user}) != 0) {
+        *error = "couldn't set " + user + "'s name on the login screen";
+        return false;
+    }
+    // Starts in the kid's own home: they can't enter the folder kidsctl was
+    // run from (the parent's), and git refuses to run where it can't look.
     static const char *script = R"SH(
 set -e
+cd "$HOME"
 mkdir -p "$HOME/.config/systemd/user" "$HOME/.local/state/omarchy/done"
 for unit in omarchy-migrate-notify.service omarchy-update-user-notify.service; do
   ln -sfn /dev/null "$HOME/.config/systemd/user/$unit"
@@ -118,7 +126,18 @@ touch "$HOME/.local/state/omarchy/done/agent-setup-invitation" "$HOME/.local/sta
 git config --global user.name >/dev/null 2>&1 || git config --global user.name "$1"
 git config --global user.email >/dev/null 2>&1 || git config --global user.email "$2@localhost"
 )SH";
-    const int code = QProcess::execute("runuser", {"-u", user, "--", "sh", "-c", script, "sh", name, user});
+    const struct passwd *pw = getpwnam(user.toLocal8Bit().constData());
+    if (!pw) {
+        *error = "there's no account named " + user;
+        return false;
+    }
+    const auto home = QString::fromLocal8Bit(pw->pw_dir);
+    QProcess run;
+    run.setWorkingDirectory(home);
+    run.setProcessChannelMode(QProcess::ForwardedChannels);
+    run.start("runuser", {"-u", user, "--", "env", "HOME=" + home, "sh", "-c", script, "sh", name, user});
+    run.waitForFinished(30000);
+    const int code = run.exitStatus() == QProcess::NormalExit ? run.exitCode() : -1;
     if (code != 0) {
         *error = "couldn't update " + user + "'s account (" + QString::number(code) + ")";
         return false;
@@ -308,7 +327,7 @@ int main(int argc, char *argv[]) {
             out << "The account '" << user << "' already exists; using it.\n";
         } else {
             out.flush();
-            if (QProcess::execute("useradd", {"-m", "-U", "-s", "/bin/bash", user}) != 0)
+            if (QProcess::execute("useradd", {"-m", "-U", "-s", "/bin/bash", "-c", name, user}) != 0)
                 return fail("couldn't create the account '" + user + "'");
             out << "Created the account '" << user << "'.\n";
         }
@@ -390,7 +409,7 @@ int main(int argc, char *argv[]) {
                 ++failures;
                 continue;
             }
-            out << k.user << ": update reminders off, setup invitations dismissed\n";
+            out << k.user << ": shown as " << k.name << " at login, update reminders off, setup invitations dismissed\n";
         }
         return failures ? 1 : 0;
     }

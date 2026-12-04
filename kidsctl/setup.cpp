@@ -154,6 +154,16 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
     const auto active = systemctl("is-active");
     const bool running = enabled == "enabled" && active == "active";
 
+    // 3b. A login screen where kids can pick their own name.
+    if (!QFileInfo::exists(root + "/etc/sddm.conf.d/zz-kidsomarchy-login.conf"))
+        steps << Step{"Switch to the login screen with names",
+                      "Omarchy's login screen only offers the last account that logged in. Kids Omarchy's "
+                      "looks the same but shows everyone's name: pick one with the arrow keys or the mouse, "
+                      "then type the password. It takes effect the next time you log out; don't restart the "
+                      "login service while you're logged in, as that closes your session. To go back, delete "
+                      "the file.",
+                      {"sudo install -Dm644 /usr/share/kidsomarchy/sddm-login.conf /etc/sddm.conf.d/zz-kidsomarchy-login.conf"}};
+
     // 4. The API key for Workshop. /etc/credstore is root-only, so this can
     // only be seen with sudo.
     const auto key = root + "/etc/credstore/kidsomarchy.anthropic-key";
