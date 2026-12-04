@@ -2,7 +2,10 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QFile>
+#include <QJsonArray>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QVariantMap>
 
 #include "browserpolicy.h"
@@ -83,12 +86,48 @@ void Home::loadSites() {
     Settings settings;
     BrowserPolicy policy;
     QVariantList sites;
-    if (models.load(m_paths.models) && settings.load(m_paths.settings, models) && policy.load(m_paths.browser)
-        && settings.kid(m_user)) {
+    const bool ok = models.load(m_paths.models) && settings.load(m_paths.settings, models) && settings.kid(m_user);
+    if (ok && policy.load(m_paths.browser)) {
         for (const auto &site : policy.sitesFor(settings.browserFor(m_user)))
             sites << QVariantMap{{"host", site.host}, {"name", site.name}, {"emoji", site.emoji}};
     }
     m_sites = sites;
+    if (ok) {
+        const auto desktop = settings.desktopFor(m_user);
+        loadGames(desktop.games, desktop.gamesSet);
+    } else {
+        loadGames({}, true);
+    }
+}
+
+void Home::loadGames(const QStringList &allowed, bool restricted) {
+    QVariantList games;
+    m_gameCommands.clear();
+    QFile file(m_paths.games);
+    if (file.open(QIODevice::ReadOnly)) {
+        for (const auto &v : QJsonDocument::fromJson(file.readAll()).object().value("games").toArray()) {
+            const auto g = v.toObject();
+            const auto id = g.value("id").toString();
+            const auto command = g.value("command").toString();
+            if (id.isEmpty() || (restricted && !allowed.contains(id))) continue;
+            // Only programs that are installed, found by name on the system's
+            // own path, never a path from the file.
+            if (command.contains('/') || QStandardPaths::findExecutable(command, {"/usr/bin"}).isEmpty()) continue;
+            m_gameCommands.insert(id, command);
+            games << QVariantMap{{"id", id}, {"name", g.value("name").toString(id)},
+                                 {"emoji", g.value("emoji").toString(QStringLiteral("🎮"))},
+                                 {"note", g.value("note").toString()}};
+        }
+    }
+    m_games = games;
+}
+
+void Home::openGame(const QString &id) {
+    const auto command = m_gameCommands.value(id);
+    if (command.isEmpty()) return;
+    // Through uwsm, as Omarchy starts apps, so each game gets its own place
+    // in the session.
+    QProcess::startDetached("uwsm-app", {"--", "/usr/bin/" + command});
 }
 
 void Home::openSite(const QString &host) {

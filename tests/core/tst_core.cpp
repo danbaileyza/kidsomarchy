@@ -649,6 +649,22 @@ private slots:
         QVERIFY2(s.loadJson(root, models, &error), qPrintable(error));
         QVERIFY(s.desktopFor("sam").terminal);
         QVERIFY(!s.desktopFor("jamie").terminal);
+        // Games: unset means every installed game; a list narrows it.
+        QVERIFY(!s.desktopFor("jamie").gamesSet);
+        sam.insert("desktop", QJsonObject{{"games", QJsonArray{"gcompris", "ktuberling"}}});
+        kids[1] = sam;
+        root.insert("kids", kids);
+        QVERIFY2(s.loadJson(root, models, &error), qPrintable(error));
+        QVERIFY(s.desktopFor("sam").gamesSet);
+        QCOMPARE(s.desktopFor("sam").games, (QStringList{"gcompris", "ktuberling"}));
+        sam.insert("desktop", QJsonObject{{"games", "gcompris"}});
+        kids[1] = sam;
+        root.insert("kids", kids);
+        QVERIFY(!s.loadJson(root, models, &error));
+        sam.insert("desktop", QJsonObject{{"games", QJsonArray{"../bin/sh"}}});
+        kids[1] = sam;
+        root.insert("kids", kids);
+        QVERIFY(!s.loadJson(root, models, &error));
         // Only a real true or false.
         sam.insert("desktop", QJsonObject{{"terminal", "yes"}});
         kids[1] = sam;

@@ -34,7 +34,7 @@ int main(int argc, char *argv[]) {
 #ifdef KIDSOMARCHY_DEV
     QCommandLineOption dev("dev", "Talk to a development kidsd (kidsd --dev).");
     QCommandLineOption shot("shot", "With --dev, save the window here once ready, then quit.", "file");
-    QCommandLineOption page("page", "With --dev --shot, show this page first: home or sites.", "name");
+    QCommandLineOption page("page", "With --dev --shot, show this page first: home, sites or games.", "name");
     QCommandLineOption settingsPath("settings", "With --dev, read these settings.", "path");
     QCommandLineOption dataDir("data", "With --dev, read models.json and browser-policy.json from here.", "dir");
     QCommandLineOption devUser("user", "With --dev, the kid's account name to read settings for.", "name");
@@ -59,6 +59,7 @@ int main(int argc, char *argv[]) {
         if (cli.isSet(dataDir)) {
             paths.models = cli.value(dataDir) + "/models.json";
             paths.browser = cli.value(dataDir) + "/browser-policy.json";
+            paths.games = cli.value(dataDir) + "/games.json";
         }
         if (cli.isSet(devUser)) user = cli.value(devUser);
     }

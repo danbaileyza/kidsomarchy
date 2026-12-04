@@ -25,6 +25,10 @@ struct WorkshopSettings {
 // What a kid's own desktop allows. Enforced by `kidsctl programs apply`.
 struct DesktopSettings {
     bool terminal = false; // terminal apps; off unless a parent turns it on
+    // Which of Kids Home's games to show, by id (data/games.json). Unset:
+    // every game that's installed.
+    QStringList games;
+    bool gamesSet = false;
 
     // Applies the keys in `o` over `result`; a rejected value leaves it as it was.
     static bool parse(const QJsonObject &o, DesktopSettings &result, QString *error);

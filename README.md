@@ -15,7 +15,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | --- | --- |
 | `kidsd`, the service kids' apps talk to | Works in development; tested against a fake API |
 | `kidsctl`, parent settings | `models`, `show` and `set workshop.*` work |
-| Kids Home (opens at a kid's login: big buttons for Kids TV, Workshop, the browser, log out) | Built and checked off-screen; not yet seen in a real kid login |
+| Kids Home (opens at a kid's login: Kids TV, Workshop, Websites and Games pages with big tiles, log out) | Built and checked off-screen; not yet seen in a real kid login |
 | Kids TV | Plays approved videos with the guard on, tested on this machine |
 | Workshop app | Works end to end, including one real Opus 5.5 build ($0.06); the preview is proven sealed by a hostile-page test |
 | Quests | Not started |
@@ -81,6 +81,7 @@ kidsctl set browser.allow nasa.gov,ducksters.com --kid jamie
 sudo kidsctl browser apply                       # write the Chromium policies
 kidsctl browser status
 
+kidsctl set desktop.games gcompris,ktuberling --kid alex   # her Games page (default: every installed game)
 kidsctl set desktop.terminal true --kid sam      # a terminal for sam (off by default)
 sudo kidsctl programs apply                      # block yt-dlp, and terminals where off
 kidsctl programs status

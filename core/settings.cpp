@@ -190,6 +190,24 @@ bool DesktopSettings::parse(const QJsonObject &o, DesktopSettings &result, QStri
         }
         out.terminal = o.value("terminal").toBool();
     }
+    if (o.contains("games")) {
+        static const QRegularExpression id(QStringLiteral("\\A[a-z0-9-]{1,40}\\z"));
+        const auto v = o.value("games");
+        if (!v.isArray()) {
+            if (error) *error = QStringLiteral("desktop.games must be a list of game names");
+            return false;
+        }
+        QStringList games;
+        for (const auto &g : v.toArray()) {
+            if (!g.isString() || !id.match(g.toString()).hasMatch()) {
+                if (error) *error = QStringLiteral("desktop.games must be a list of game names like gcompris");
+                return false;
+            }
+            games << g.toString();
+        }
+        out.games = games;
+        out.gamesSet = true;
+    }
     result = out;
     return true;
 }

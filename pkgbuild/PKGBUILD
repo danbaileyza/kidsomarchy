@@ -9,7 +9,10 @@ license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-webengine' 'acl' 'systemd')
 makedepends=('gcc' 'make')
 optdepends=('chromium: the browser the kid policy is written for'
-            'sddm: the login screen with names')
+            'sddm: the login screen with names'
+            'gcompris-qt: learning games for Kids Home'
+            'ktuberling: a game for Kids Home'
+            'supertux: a game for Kids Home')
 options=('!debug')
 install=kidsomarchy.install
 source=()
@@ -49,6 +52,7 @@ package() {
 
   install -Dm644 data/models.json "$pkgdir/usr/share/kidsomarchy/models.json"
   install -Dm644 data/browser-policy.json "$pkgdir/usr/share/kidsomarchy/browser-policy.json"
+  install -Dm644 data/games.json "$pkgdir/usr/share/kidsomarchy/games.json"
   install -Dm644 data/settings.example.json "$pkgdir/usr/share/kidsomarchy/settings.example.json"
 
   install -Dm644 systemd/kidsd.service "$pkgdir/usr/lib/systemd/system/kidsd.service"

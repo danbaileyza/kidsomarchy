@@ -3,6 +3,7 @@
 #include <QLocalSocket>
 #include <QObject>
 #include <QTimer>
+#include <QHash>
 #include <QVariantList>
 
 // Kids Home: what a kid sees when they log in. Asks kidsd who the kid is and
@@ -17,6 +18,8 @@ class Home : public QObject {
     Q_PROPERTY(QString opens READ opens NOTIFY changed)
     // [{host, name, emoji}]: the websites this kid can open from Home.
     Q_PROPERTY(QVariantList sites READ sites NOTIFY changed)
+    // [{id, name, emoji, note}]: the installed games this kid may play.
+    Q_PROPERTY(QVariantList games READ games NOTIFY changed)
 
 public:
     // Where the parent's settings and Kids Omarchy's data live. Both are
@@ -25,6 +28,7 @@ public:
         QString settings = QStringLiteral("/etc/kidsomarchy/settings.json");
         QString models = QStringLiteral("/usr/share/kidsomarchy/models.json");
         QString browser = QStringLiteral("/usr/share/kidsomarchy/browser-policy.json");
+        QString games = QStringLiteral("/usr/share/kidsomarchy/games.json");
     };
 
     Home(QString socketPath, qint64 serverUid, Paths paths, QString user, QObject *parent = nullptr);
@@ -37,11 +41,14 @@ public:
     QString workshop() const { return m_workshop; }
     QString opens() const { return m_opens; }
     QVariantList sites() const { return m_sites; }
+    QVariantList games() const { return m_games; }
 
     // One of: tv, workshop, browser, logout. Anything else is ignored.
     Q_INVOKABLE void open(const QString &what);
     // Opens a website in the browser, only if it's one of this kid's sites.
     Q_INVOKABLE void openSite(const QString &host);
+    // Starts a game, only if it's one of this kid's games.
+    Q_INVOKABLE void openGame(const QString &id);
 
 signals:
     void changed();
@@ -50,6 +57,7 @@ signals:
 private:
     void hello();
     void loadSites();
+    void loadGames(const QStringList &allowed, bool restricted);
 
     QString m_socketPath;
     qint64 m_serverUid;
@@ -63,4 +71,6 @@ private:
     Paths m_paths;
     QString m_user;
     QVariantList m_sites;
+    QVariantList m_games;
+    QHash<QString, QString> m_gameCommands; // id -> program, for the games shown
 };

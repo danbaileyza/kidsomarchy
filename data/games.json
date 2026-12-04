@@ -1,0 +1,13 @@
+{
+  "_comment": "Games Kids Home can show. A game shows only when its command is installed and the kid's desktop.games setting includes it (no setting: every game here). Install them with: sudo pacman -S gcompris-qt ktuberling kturtle stellarium marble supertux supertuxkart pingus",
+  "games": [
+    {"id": "gcompris", "name": "GCompris", "emoji": "🎓", "command": "gcompris-qt", "note": "Over 100 learning games"},
+    {"id": "ktuberling", "name": "Potato Guy", "emoji": "🥔", "command": "ktuberling", "note": "Dress up a potato"},
+    {"id": "kturtle", "name": "KTurtle", "emoji": "🐢", "command": "kturtle", "note": "Draw by programming a turtle"},
+    {"id": "stellarium", "name": "Stellarium", "emoji": "🔭", "command": "stellarium", "note": "Explore the night sky"},
+    {"id": "marble", "name": "Marble", "emoji": "🌍", "command": "marble", "note": "Spin the globe"},
+    {"id": "supertux", "name": "SuperTux", "emoji": "🐧", "command": "supertux2", "note": "Jump and run"},
+    {"id": "supertuxkart", "name": "SuperTuxKart", "emoji": "🏎️", "command": "supertuxkart", "note": "Kart racing (offline)"},
+    {"id": "pingus", "name": "Pingus", "emoji": "🧭", "command": "pingus", "note": "Guide the penguins home"}
+  ]
+}

@@ -192,7 +192,7 @@ QJsonValue parseValue(const QString &key, const QString &text) {
         const double v = text.toDouble(&ok);
         return ok ? QJsonValue(v) : QJsonValue::Undefined;
     }
-    if (key == "block_groups" || key == "extra_block" || key == "allow") {
+    if (key == "block_groups" || key == "extra_block" || key == "allow" || key == "games") {
         // A comma-separated list; an empty string clears it.
         QStringList items;
         for (const auto &part : text.split(',', Qt::SkipEmptyParts)) items << part.trimmed().toLower();
@@ -459,7 +459,10 @@ int main(int argc, char *argv[]) {
                 << "  browser.block_groups       " << b.blockGroups.join(",") << "\n"
                 << "  browser.extra_block        " << b.extraBlock.join(",") << "\n"
                 << "  browser.allow              " << b.allow.join(",") << "\n"
-                << "  desktop.terminal           " << (settings.desktopFor(user).terminal ? "true" : "false") << "\n";
+                << "  desktop.terminal           " << (settings.desktopFor(user).terminal ? "true" : "false") << "\n"
+                << "  desktop.games              "
+                << (settings.desktopFor(user).gamesSet ? settings.desktopFor(user).games.join(",") : QStringLiteral("(every installed game)"))
+                << "\n";
         }
         return 0;
     }

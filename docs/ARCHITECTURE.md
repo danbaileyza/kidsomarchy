@@ -413,6 +413,15 @@ running Home, so a kid can't add their own. The tiles are the same in either
 browser mode: in blocklist mode they're suggestions, in allowlist mode
 they're the whole list. "Open the browser" opens an empty window.
 
+**Games.** Kids Home's Games button opens the same kind of page for the
+games in `data/games.json` (GCompris, Potato Guy, KTurtle, Stellarium,
+Marble, SuperTux, SuperTuxKart, Pingus). A game shows only once it's
+installed (its program is in `/usr/bin`) and, if the parent set
+`desktop.games` for that kid, only if it's on that list. Home starts only
+those programs, through `uwsm-app` as Omarchy does. SuperTuxKart can race
+online, where lobbies have chat; its tile says "offline", but nothing stops a
+kid choosing online play, so leave it off the list for a kid who shouldn't.
+
 **Omarchy's grown-up prompts.** A new Omarchy account shows setup toasts at
 its first login (keybindings, git, coding agent, Wi-Fi, fingerprint, updates)
 and later reminders after each Omarchy update. `kidsctl desktop apply` (and

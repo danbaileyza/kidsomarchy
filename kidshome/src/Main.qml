@@ -17,8 +17,9 @@ ApplicationWindow {
     Material.roundedScale: theme.radius
 
     readonly property bool young: home.age > 0 && home.age <= 7
-    // "home" or "sites"
-    property string page: startPage === "sites" ? "sites" : "home"
+    // "home", "sites" or "games"
+    property string page: startPage === "sites" || startPage === "games" ? startPage : "home"
+    readonly property bool onList: page === "sites" || page === "games"
 
     readonly property string workshopNote:
         home.workshop === "open" ? qsTr("Build games and toys")
@@ -27,6 +28,11 @@ ApplicationWindow {
         : home.workshop === "used_up" ? qsTr("All done for today")
         : home.workshop === "not_ready" ? qsTr("Not ready yet")
         : qsTr("Turned off")
+
+    function openItem(item) {
+        if (window.page === "games") home.openGame(item.id)
+        else home.openSite(item.host)
+    }
 
     component Tile: Button {
         id: tile
@@ -85,7 +91,9 @@ ApplicationWindow {
         Label {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
-            text: home.status === "ready" ? (window.page === "sites" ? qsTr("Websites") : qsTr("Hi %1!").arg(home.kidName))
+            text: home.status === "ready" ? (window.page === "sites" ? qsTr("Websites")
+                                             : window.page === "games" ? qsTr("Games")
+                                             : qsTr("Hi %1!").arg(home.kidName))
                 : home.status === "loading" ? qsTr("Getting ready...")
                 : home.status === "not_a_kid" ? qsTr("Home is for kids' accounts.")
                 : qsTr("Something isn't working. Ask a grown-up.")
@@ -97,7 +105,7 @@ ApplicationWindow {
         GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            columns: window.width > 900 ? 3 : 2
+            columns: window.width > 1300 ? 4 : 2
             rowSpacing: 20
             columnSpacing: 20
             visible: home.status === "ready" && window.page === "home"
@@ -123,22 +131,34 @@ ApplicationWindow {
                 note: qsTr("Sites picked for you")
                 onClicked: {
                     window.page = "sites"
+                    sitesView.currentIndex = 0
+                    sitesView.forceActiveFocus()
+                }
+            }
+            Tile {
+                emoji: "🎮"
+                label: qsTr("Games")
+                note: home.games.length > 0 ? qsTr("Games picked for you") : qsTr("None yet")
+                dim: home.games.length === 0
+                onClicked: {
+                    window.page = "games"
+                    sitesView.currentIndex = 0
                     sitesView.forceActiveFocus()
                 }
             }
         }
 
-        // The websites page: one tile per site, a click opens it.
+        // The websites and games pages: one tile each, a click opens it.
         GridView {
             id: sitesView
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: home.status === "ready" && window.page === "sites"
+            visible: home.status === "ready" && window.onList
             clip: true
             readonly property int perRow: Math.max(2, Math.floor(width / 260))
             cellWidth: Math.floor(width / perRow)
             cellHeight: window.young ? 220 : 200
-            model: home.sites
+            model: window.page === "games" ? home.games : home.sites
             keyNavigationEnabled: true
             // Shown whenever there are more sites below, so kids know to scroll.
             ScrollBar.vertical: ScrollBar {
@@ -178,7 +198,8 @@ ApplicationWindow {
                                 Image {
                                     id: siteIcon
                                     anchors.fill: parent
-                                    source: "https://" + cell.modelData.host + "/apple-touch-icon.png"
+                                    // Games use their emoji; websites try their own icon.
+                                    source: cell.modelData.host ? "https://" + cell.modelData.host + "/apple-touch-icon.png" : ""
                                     sourceSize: Qt.size(144, 144)
                                     fillMode: Image.PreserveAspectFit
                                     asynchronous: true
@@ -201,23 +222,40 @@ ApplicationWindow {
                                 font.bold: true
                                 elide: Text.ElideRight
                             }
+                            Label {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.maximumWidth: parent.width
+                                visible: !!cell.modelData.note
+                                text: cell.modelData.note || ""
+                                font.pixelSize: window.young ? 18 : 16
+                                opacity: 0.75
+                                elide: Text.ElideRight
+                            }
                         }
                     }
                     onClicked: {
                         sitesView.currentIndex = cell.index
-                        home.openSite(cell.modelData.host)
+                        window.openItem(cell.modelData)
                     }
                 }
             }
-            Keys.onReturnPressed: if (currentIndex >= 0) home.openSite(home.sites[currentIndex].host)
+            Keys.onReturnPressed: if (currentIndex >= 0 && currentIndex < model.length) window.openItem(model[currentIndex])
             Keys.onEscapePressed: window.page = "home"
+
+            Label {
+                anchors.centerIn: parent
+                visible: window.page === "games" && home.games.length === 0
+                text: qsTr("No games yet. Ask a grown-up to add some!")
+                font.pixelSize: 26
+                opacity: 0.7
+            }
         }
 
         RowLayout {
             Layout.fillWidth: true
             visible: home.status === "ready"
             Button {
-                visible: window.page === "sites"
+                visible: window.onList
                 text: qsTr("← Home")
                 flat: true
                 font.pixelSize: 20
