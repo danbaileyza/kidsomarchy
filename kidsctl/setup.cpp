@@ -149,6 +149,11 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                                       : "sudo mv " + file + " " + file + ".off"}};
     }
 
+    // 5. The service.
+    const auto enabled = systemctl("is-enabled");
+    const auto active = systemctl("is-active");
+    const bool running = enabled == "enabled" && active == "active";
+
     // 4. The API key for Workshop. /etc/credstore is root-only, so this can
     // only be seen with sudo.
     const auto key = root + "/etc/credstore/kidsomarchy.anthropic-key";
@@ -162,19 +167,16 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                       "so that only the Kids Omarchy service can read it; the kids never see it. Spending is "
                       "capped per kid per day ($1 unless you change it). Run the command, paste the key, "
                       "press Enter, then Ctrl+D. Without a key, Kids TV still works.",
-                      {"sudo install -Dm600 /dev/stdin /etc/credstore/kidsomarchy.anthropic-key"}};
+                      running ? QStringList{"sudo install -Dm600 /dev/stdin /etc/credstore/kidsomarchy.anthropic-key",
+                                            "sudo systemctl restart kidsd   # it reads the key when it starts"}
+                              : QStringList{"sudo install -Dm600 /dev/stdin /etc/credstore/kidsomarchy.anthropic-key"}};
 
-    // 5. The service.
-    const auto enabled = systemctl("is-enabled");
-    const auto active = systemctl("is-active");
-    if (enabled != "enabled" || active != "active")
+    if (!running)
         steps << Step{"Start the Kids Omarchy service",
                       "It runs in the background, now and every time the laptop starts. It gives Kids TV the "
                       "videos you've picked, talks to Claude for Workshop, and keeps track of each kid's "
                       "spending and chats.",
                       {"sudo systemctl enable --now kidsd"}};
-    else if (!keyVisible && !cantLook)
-        notes << "After adding the key, restart the service so it picks it up: sudo systemctl restart kidsd";
 
     // 6. The blocks, once the kids have accounts.
     if (!ready.isEmpty()) {
