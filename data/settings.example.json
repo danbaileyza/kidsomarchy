@@ -11,6 +11,7 @@
     "hours": { "start": "15:00", "end": "19:00" },
     "refusal_fallback": true
   },
+  "desktop": { "terminal": false },
   "tv": {
     "videos": [
       { "id": "aqz-KE-bpKQ", "title": "Big Buck Bunny", "kids": ["*"] }

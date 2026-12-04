@@ -1,6 +1,7 @@
-# Package upgrades replace yt-dlp and drop the ACL that blocks it for the
-# kids' accounts, so block it again after every install or upgrade of it,
-# and of Kids Omarchy itself. Nothing to do until the parent has settings.
+# Package upgrades replace yt-dlp and the terminal apps and drop the ACLs
+# that block them for the kids' accounts, so block them again after every
+# install or upgrade of one, and of Kids Omarchy itself. Nothing to do until
+# the parent has settings.
 [Trigger]
 Operation = Install
 Operation = Upgrade
@@ -8,8 +9,20 @@ Type = Path
 Target = usr/bin/yt-dlp
 Target = usr/bin/youtube-dl
 Target = usr/bin/kidsctl
+Target = usr/bin/xdg-terminal-exec
+Target = usr/bin/alacritty
+Target = usr/bin/ghostty
+Target = usr/bin/kitty
+Target = usr/bin/kitten
+Target = usr/bin/foot
+Target = usr/bin/footclient
+Target = usr/bin/wezterm
+Target = usr/bin/xterm
+Target = usr/bin/konsole
+Target = usr/bin/gnome-terminal
+Target = usr/bin/kgx
 
 [Action]
-Description = Blocking YouTube downloaders for kids' accounts...
+Description = Blocking YouTube downloaders and terminals for kids' accounts...
 When = PostTransaction
 Exec = /bin/sh -c '[ -f /etc/kidsomarchy/settings.json ] || exit 0; /usr/bin/kidsctl programs apply'

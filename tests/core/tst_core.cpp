@@ -554,6 +554,51 @@ private slots:
         QVERIFY(!denyUsers(dir.filePath("link"), {60001}, {}, &error));
     }
 
+    void programPlans() {
+        // Every kid blocked, nothing recorded yet.
+        auto p = planProgram({{2001, false}, {2002, false}}, {}, false);
+        QCOMPARE(p.deny, (QList<uid_t>{2001, 2002}));
+        QVERIFY(p.release.isEmpty());
+        // 2002 gets a terminal; 2003 left the settings: both are released.
+        p = planProgram({{2001, false}, {2002, true}}, {2001, 2002, 2003}, false);
+        QCOMPARE(p.deny, (QList<uid_t>{2001}));
+        QCOMPARE(p.release, (QList<uid_t>{2002, 2003}));
+        QCOMPARE(p.record, (QList<uid_t>{2001}));
+        // --kid: only that kid changes; the others stay recorded and blocked.
+        p = planProgram({{2002, true}}, {2001, 2002, 2003}, true);
+        QVERIFY(p.deny.isEmpty());
+        QCOMPARE(p.release, (QList<uid_t>{2002}));
+        QCOMPARE(p.record, (QList<uid_t>{2001, 2003}));
+        p = planProgram({{2004, false}}, {2001}, true);
+        QCOMPARE(p.deny, (QList<uid_t>{2004}));
+        QVERIFY(p.release.isEmpty());
+        QCOMPARE(p.record, (QList<uid_t>{2001, 2004}));
+    }
+
+    void desktopTerminalSetting() {
+        ModelCatalog models;
+        QVERIFY(models.load(QStringLiteral(SOURCE_ROOT "/data/models.json")));
+        Settings s;
+        QString error;
+        QVERIFY(s.loadJson(parse(kSettings), models, &error));
+        QVERIFY(!s.desktopFor("jamie").terminal); // off unless turned on
+        auto root = parse(kSettings);
+        auto kids = root.value("kids").toArray();
+        auto sam = kids[1].toObject();
+        sam.insert("desktop", QJsonObject{{"terminal", true}});
+        kids[1] = sam;
+        root.insert("kids", kids);
+        QVERIFY2(s.loadJson(root, models, &error), qPrintable(error));
+        QVERIFY(s.desktopFor("sam").terminal);
+        QVERIFY(!s.desktopFor("jamie").terminal);
+        // Only a real true or false.
+        sam.insert("desktop", QJsonObject{{"terminal", "yes"}});
+        kids[1] = sam;
+        root.insert("kids", kids);
+        QVERIFY(!s.loadJson(root, models, &error));
+        QVERIFY(error.contains("desktop.terminal"));
+    }
+
     void programsRefuseMissingAccounts() {
         // Review finding: a kid without an account was skipped and the
         // command still succeeded. Now nothing changes and it fails.

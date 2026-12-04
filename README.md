@@ -21,6 +21,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | Packaging, install | `bin/install` builds a release package (tests run during the build) and installs it; not installed on a real machine yet |
 | Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser apply` writes it; checked in a real kid account: YouTube blocked, other sites open, the parent unaffected |
 | Adding kids and videos | Edit the settings JSON by hand for now; no playlists, channels or "ask for a video" queue yet |
+| No terminal for kids (`desktop.terminal`, off by default, on per kid) | `sudo kidsctl programs apply` blocks the terminal apps per kid; other ways to run commands aren't covered |
 | Transcripts and flags for parents | `sudo kidsctl transcripts [--flags]`; no notification yet |
 | `yt-dlp` (installed by Omarchy; what lets `mpv` play YouTube links) | `sudo kidsctl programs apply` blocks it per kid (checked in a real kid account), and a pacman hook keeps it blocked after updates. A kid who downloads their own copy gets around it |
 
@@ -72,6 +73,10 @@ kidsctl set browser.mode allowlist --kid jamie    # only approved sites
 kidsctl set browser.allow nasa.gov,ducksters.com --kid jamie
 sudo kidsctl browser apply                       # write the Chromium policies
 kidsctl browser status
+
+kidsctl set desktop.terminal true --kid sam      # a terminal for sam (off by default)
+sudo kidsctl programs apply                      # block yt-dlp, and terminals where off
+kidsctl programs status
 ```
 
 Settings live in `/etc/kidsomarchy/settings.json`

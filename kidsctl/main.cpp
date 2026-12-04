@@ -39,7 +39,7 @@ int fail(const QString &message) {
 
 // Values come in as text; settings keys know their own type.
 QJsonValue parseValue(const QString &key, const QString &text) {
-    if (key == "enabled" || key == "refusal_fallback") {
+    if (key == "enabled" || key == "refusal_fallback" || key == "terminal") {
         if (text == "true" || text == "on" || text == "yes") return true;
         if (text == "false" || text == "off" || text == "no") return false;
         return QJsonValue::Undefined;
@@ -171,16 +171,18 @@ int main(int argc, char *argv[]) {
             out << "  browser.mode               " << b.mode << "\n"
                 << "  browser.block_groups       " << b.blockGroups.join(",") << "\n"
                 << "  browser.extra_block        " << b.extraBlock.join(",") << "\n"
-                << "  browser.allow              " << b.allow.join(",") << "\n";
+                << "  browser.allow              " << b.allow.join(",") << "\n"
+                << "  desktop.terminal           " << (settings.desktopFor(user).terminal ? "true" : "false") << "\n";
         }
         return 0;
     }
 
     if (args[0] == "set") {
-        if (args.size() != 3) return fail("usage: kidsctl set workshop.KEY|browser.KEY VALUE [--kid USER]");
+        if (args.size() != 3) return fail("usage: kidsctl set workshop.KEY|browser.KEY|desktop.KEY VALUE [--kid USER]");
         const auto path = args[1];
         const auto section = path.section('.', 0, 0);
-        if (section != "workshop" && section != "browser") return fail("only workshop.* and browser.* settings can be set so far");
+        if (section != "workshop" && section != "browser" && section != "desktop")
+            return fail("only workshop.*, browser.* and desktop.* settings can be set so far");
         const auto key = path.section('.', 1);
         const auto value = parseValue(key, args[2]);
         if (value.isUndefined()) return fail(QStringLiteral("'%1' is not a valid value for %2").arg(args[2], path));

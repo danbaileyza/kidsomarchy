@@ -296,7 +296,8 @@ can't open a YouTube page.
 installs it with `pip --user`. Closing that needs something below the
 programs, such as per-account DNS or firewall rules, and Kids TV, which runs
 as the kid, still needs YouTube's video servers. For a 7- or 9-year-old, not
-giving them a terminal at all is the stronger step.
+giving them a terminal at all is the stronger step: see "No terminal for
+kids" below.
 
 ## Independent review (2026-11-27)
 
@@ -353,6 +354,29 @@ wasn't Gemini. Fixed, each with a test:
 - "Fresh chat" said it had reset even when kidsd answered "busy", and a late
   reply could clear another project's chat. It now checks the answer and the
   project.
+
+## No terminal for kids
+
+`desktop.terminal` is off by default. While it's off for a kid,
+`kidsctl programs apply` gives that kid's account the same "no access" entry
+on every installed terminal app (Ghostty, Alacritty, Kitty, Foot and others)
+and on `xdg-terminal-exec`, which Omarchy's Super+Enter and menu items use to
+open one. The pacman hook re-applies it when any of them is upgraded. A
+parent turns it on per kid:
+
+```sh
+sudo kidsctl set desktop.terminal true --kid sam
+sudo kidsctl programs apply
+```
+
+With it off, Super+Enter and the menu items that open a terminal (updates,
+installs, the TUI apps) do nothing for that kid.
+
+**Not covered:** other ways to run a command. A kid owns their own Hyprland
+config (`~/.config/hypr/*.lua`) and could add a key binding that runs one;
+text editors such as Neovim can run commands; whether Omarchy's launcher can
+run a typed command isn't checked yet. These need knowing where to look,
+which is a much higher bar for a 7- or 9-year-old than pressing Super+Enter.
 
 ## Third review (2026-12-04)
 

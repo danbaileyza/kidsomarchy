@@ -22,12 +22,21 @@ struct WorkshopSettings {
     bool withinHours(const QTime &now) const;
 };
 
+// What a kid's own desktop allows. Enforced by `kidsctl programs apply`.
+struct DesktopSettings {
+    bool terminal = false; // terminal apps; off unless a parent turns it on
+
+    // Applies the keys in `o` over `result`; a rejected value leaves it as it was.
+    static bool parse(const QJsonObject &o, DesktopSettings &result, QString *error);
+};
+
 struct Kid {
     QString user;
     QString name;
     int age = 0;
     QJsonObject workshopOverrides;
     QJsonObject browserOverrides;
+    QJsonObject desktopOverrides;
 };
 
 struct Video {
@@ -52,6 +61,7 @@ public:
     QList<Video> videosFor(const QString &user) const;
     // The machine-wide browser settings with this kid's overrides applied.
     BrowserSettings browserFor(const QString &user) const;
+    DesktopSettings desktopFor(const QString &user) const;
 
     QJsonObject json() const { return m_root; }
 
@@ -67,5 +77,6 @@ private:
     WorkshopSettings m_workshop;
     QList<Video> m_videos;
     BrowserSettings m_browser;
+    DesktopSettings m_desktop;
     const ModelCatalog *m_models = nullptr;
 };

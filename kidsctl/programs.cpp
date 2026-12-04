@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -20,9 +21,25 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-const QStringList kBlockedPrograms{
+const QStringList kDownloaders{
     "/usr/bin/yt-dlp",
     "/usr/bin/youtube-dl",
+};
+
+// Terminal apps, plus the launcher Omarchy opens them with (Super+Enter).
+const QStringList kTerminals{
+    "/usr/bin/xdg-terminal-exec",
+    "/usr/bin/alacritty",
+    "/usr/bin/ghostty",
+    "/usr/bin/kitty",
+    "/usr/bin/kitten",
+    "/usr/bin/foot",
+    "/usr/bin/footclient",
+    "/usr/bin/wezterm",
+    "/usr/bin/xterm",
+    "/usr/bin/konsole",
+    "/usr/bin/gnome-terminal",
+    "/usr/bin/kgx",
 };
 
 namespace {
@@ -123,29 +140,57 @@ QList<uid_t> deniedUsers(const QString &path, QString *error) {
     return denied;
 }
 
-QList<uid_t> loadManaged(const QString &path) {
-    QList<uid_t> uids;
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) return uids;
-    for (const auto &v : QJsonDocument::fromJson(file.readAll()).object().value("uids").toArray())
-        if (v.toInteger(-1) >= 1000) uids << uid_t(v.toInteger());
-    return uids;
+ProgramPlan planProgram(const QList<KidAccess> &kids, const QList<uid_t> &recorded, bool onlyTheseKids) {
+    ProgramPlan plan;
+    for (const auto &k : kids)
+        if (!k.allowed) plan.deny << k.uid;
+    // Accounts kidsctl may release: everything it recorded, or with --kid
+    // just that kid, so other kids' entries stay as they are.
+    QList<uid_t> scope;
+    if (onlyTheseKids)
+        for (const auto &k : kids) scope << k.uid;
+    else scope = recorded;
+    for (const uid_t u : recorded) {
+        if (scope.contains(u) && !plan.deny.contains(u)) plan.release << u;
+        if (!scope.contains(u)) plan.record << u;
+    }
+    plan.record += plan.deny;
+    return plan;
 }
 
-bool saveManaged(const QString &path, QList<uid_t> uids, QString *error) {
+using Managed = QHash<QString, QList<uid_t>>; // program path -> uids kidsctl blocked
+
+Managed loadManaged(const QString &path) {
+    Managed managed;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return managed;
+    const auto programs = QJsonDocument::fromJson(file.readAll()).object().value("programs").toObject();
+    for (auto it = programs.begin(); it != programs.end(); ++it)
+        for (const auto &v : it.value().toArray())
+            if (v.toInteger(-1) >= 1000) managed[it.key()] << uid_t(v.toInteger());
+    return managed;
+}
+
+bool saveManaged(const QString &path, const Managed &managed, QString *error) {
     // The state folder belongs to kidsd's service, which may not have run
     // yet; systemd gives it the right owner when it first starts.
     const auto dir = QFileInfo(path).absolutePath();
     if (!QFileInfo::exists(dir) && !QDir().mkpath(dir))
         return fail(error, QStringLiteral("cannot create %1 (try sudo)").arg(dir));
-    std::sort(uids.begin(), uids.end());
-    uids.erase(std::unique(uids.begin(), uids.end()), uids.end());
-    QJsonArray list;
-    for (const uid_t u : uids) list << qint64(u);
+    QJsonObject programs;
+    for (auto it = managed.cbegin(); it != managed.cend(); ++it) {
+        auto uids = it.value();
+        std::sort(uids.begin(), uids.end());
+        uids.erase(std::unique(uids.begin(), uids.end()), uids.end());
+        if (uids.isEmpty()) continue;
+        QJsonArray list;
+        for (const uid_t u : uids) list << qint64(u);
+        programs.insert(it.key(), list);
+    }
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) return fail(error, QStringLiteral("cannot write %1 (try sudo)").arg(path));
     file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
-    file.write(QJsonDocument(QJsonObject{{"uids", list}}).toJson());
+    file.write(QJsonDocument(QJsonObject{{"programs", programs}}).toJson());
     if (!file.commit()) return fail(error, QStringLiteral("cannot write %1 (try sudo)").arg(path));
     return true;
 }
@@ -164,17 +209,15 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
 
     // Every kid named must have a real account, or nothing changes: a kid
     // left out silently would be a kid left unblocked.
-    QList<uid_t> uids;
-    QStringList names, problems;
+    struct Account { QString user; uid_t uid; bool terminal; };
+    QList<Account> accounts;
+    QStringList problems;
     for (const auto &kid : settings.kids()) {
         if (!onlyKid.isEmpty() && kid.user != onlyKid) continue;
         const struct passwd *pw = getpwnam(kid.user.toLocal8Bit().constData());
         if (!pw) problems << kid.user + ": there is no account with that name on this computer yet";
         else if (pw->pw_uid < 1000) problems << kid.user + ": that's a system account";
-        else {
-            uids << pw->pw_uid;
-            names << kid.user;
-        }
+        else accounts << Account{kid.user, pw->pw_uid, settings.desktopFor(kid.user).terminal};
     }
     if (!problems.isEmpty()) {
         for (const auto &p : problems) err << p << "\n";
@@ -182,25 +225,30 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
         return 1;
     }
 
-    // Which accounts kidsctl blocked last time, so a kid taken out of the
-    // settings gets access back without touching anyone else's entries.
+    // What kidsctl blocked last time, so a kid taken out of the settings, or
+    // given a terminal, gets access back without touching anyone else's entries.
     const auto recordPath = stateDir + "/programs-blocked.json";
     const auto managed = loadManaged(recordPath);
-    QList<uid_t> release;
-    if (onlyKid.isEmpty())
-        for (const uid_t u : managed)
-            if (!uids.contains(u)) release << u;
+    Managed next = managed;
 
     int failures = 0;
     bool any = false;
-    for (const auto &program : kBlockedPrograms) {
+    for (const auto &program : kDownloaders + kTerminals) {
+        const bool terminal = kTerminals.contains(program);
+        QStringList should, allowed;
+        for (const auto &a : accounts) (terminal && a.terminal ? allowed : should) << a.user;
+        QList<KidAccess> access;
+        for (const auto &a : accounts) access << KidAccess{a.uid, terminal && a.terminal};
+        const auto plan = planProgram(access, managed.value(program), !onlyKid.isEmpty());
+        next[program] = plan.record;
+
         const auto path = root + program;
         struct stat st {};
         if (::lstat(path.toLocal8Bit().constData(), &st) != 0) continue; // not installed
         any = true;
         QString error;
         if (sub == "apply" && !dryRun) {
-            if (!denyUsers(path, uids, release, &error)) {
+            if (!denyUsers(path, plan.deny, plan.release, &error)) {
                 err << error << "\n";
                 ++failures;
                 continue;
@@ -213,20 +261,22 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
             continue;
         }
         QStringList blocked, open;
-        for (int i = 0; i < uids.size(); ++i) (denied.contains(uids[i]) ? blocked : open) << names[i];
+        for (const auto &a : accounts)
+            if (!(terminal && a.terminal)) (denied.contains(a.uid) ? blocked : open) << a.user;
         out << program << ": ";
-        if (sub == "apply" && dryRun) out << "would block for " << (names.isEmpty() ? "no one" : names.join(", "));
+        if (sub == "apply" && dryRun) out << "would block for " << (should.isEmpty() ? "no one" : should.join(", "));
         else {
             out << "blocked for " << (blocked.isEmpty() ? "no one" : blocked.join(", "));
             if (!open.isEmpty()) out << "; NOT blocked for " << open.join(", ");
             if (sub == "status" && !open.isEmpty()) ++failures;
         }
+        if (!allowed.isEmpty()) out << "; allowed for " << allowed.join(", ") << " (desktop.terminal)";
         out << "\n";
     }
     if (!any) out << "none of the blocked programs are installed\n";
     if (sub == "apply" && !dryRun && failures == 0) {
         QString error;
-        if (!saveManaged(recordPath, onlyKid.isEmpty() ? uids : managed + uids, &error)) {
+        if (!saveManaged(recordPath, next, &error)) {
             err << error << "\n";
             ++failures;
         }

@@ -97,6 +97,7 @@ bool Settings::loadJson(const QJsonObject &root, const ModelCatalog &models, QSt
         if (k.age < 3 || k.age > 17) return fail(error, QStringLiteral("kid '%1' needs an age from 3 to 17").arg(k.user));
         k.workshopOverrides = o.value("workshop").toObject();
         k.browserOverrides = o.value("browser").toObject();
+        k.desktopOverrides = o.value("desktop").toObject();
         kids << k;
     }
 
@@ -136,8 +137,18 @@ bool Settings::loadJson(const QJsonObject &root, const ModelCatalog &models, QSt
             return fail(error, QStringLiteral("kid '%1': %2").arg(k.user, kidError));
     }
 
+    DesktopSettings desktop;
+    if (!DesktopSettings::parse(root.value("desktop").toObject(), desktop, error)) return false;
+    for (const auto &k : kids) {
+        DesktopSettings scratch = desktop;
+        QString kidError;
+        if (!DesktopSettings::parse(k.desktopOverrides, scratch, &kidError))
+            return fail(error, QStringLiteral("kid '%1': %2").arg(k.user, kidError));
+    }
+
     m_root = root;
     m_browser = browser;
+    m_desktop = desktop;
     m_kids = kids;
     m_workshop = workshop;
     m_videos = videos;
@@ -161,6 +172,26 @@ BrowserSettings Settings::browserFor(const QString &user) const {
     BrowserSettings out = m_browser;
     if (const auto *k = kid(user)) BrowserSettings::parse(k->browserOverrides, out, nullptr);
     return out;
+}
+
+DesktopSettings Settings::desktopFor(const QString &user) const {
+    DesktopSettings out = m_desktop;
+    if (const auto *k = kid(user)) DesktopSettings::parse(k->desktopOverrides, out, nullptr);
+    return out;
+}
+
+bool DesktopSettings::parse(const QJsonObject &o, DesktopSettings &result, QString *error) {
+    DesktopSettings out = result;
+    if (o.contains("terminal")) {
+        // Only a real true or false: a typo mustn't quietly hand out a terminal.
+        if (!o.value("terminal").isBool()) {
+            if (error) *error = QStringLiteral("desktop.terminal must be true or false");
+            return false;
+        }
+        out.terminal = o.value("terminal").toBool();
+    }
+    result = out;
+    return true;
 }
 
 QList<Video> Settings::videosFor(const QString &user) const {
