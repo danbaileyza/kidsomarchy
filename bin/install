@@ -25,6 +25,16 @@ total=$(grep -c -E '^(compiling|linking)' "$LOG" 2>/dev/null || true)
 [ "${total:-0}" -gt 0 ] || total=55
 : > "$LOG"
 
+# Build tools and libraries the package needs: install any that are missing
+# first, in the open, so the password prompt isn't hidden behind the
+# progress bar.
+deps=$(bash -c 'source ./PKGBUILD; printf "%s\n" "${depends[@]}" "${makedepends[@]}"')
+missing=$(pacman -T $deps 2>/dev/null || true)
+if [ -n "$missing" ]; then
+  step "Installing what it needs to build: $(echo $missing)"
+  sudo pacman -S --needed --asdeps --noconfirm $missing || fail
+fi
+
 step "Building and testing..."
 start=$SECONDS
 makepkg -f --noconfirm >>"$LOG" 2>&1 &

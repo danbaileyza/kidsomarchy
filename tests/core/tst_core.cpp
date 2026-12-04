@@ -575,6 +575,19 @@ private slots:
         QCOMPARE(p.record, (QList<uid_t>{2001, 2004}));
     }
 
+    void legacyProgramRecordIsRead() {
+        // Review finding: the first record format ({"uids": [...]}) was
+        // ignored after the switch to per-program records.
+        QTemporaryDir dir;
+        QFile f(dir.filePath("programs-blocked.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"uids": [1001, 5]})");
+        f.close();
+        const auto managed = loadManaged(f.fileName());
+        QCOMPARE(managed.value("/usr/bin/yt-dlp"), (QList<uid_t>{1001}));
+        QVERIFY(managed.value("/usr/bin/ghostty").isEmpty());
+    }
+
     void desktopTerminalSetting() {
         ModelCatalog models;
         QVERIFY(models.load(QStringLiteral(SOURCE_ROOT "/data/models.json")));

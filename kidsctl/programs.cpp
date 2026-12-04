@@ -164,7 +164,14 @@ Managed loadManaged(const QString &path) {
     Managed managed;
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) return managed;
-    const auto programs = QJsonDocument::fromJson(file.readAll()).object().value("programs").toObject();
+    const auto root = QJsonDocument::fromJson(file.readAll()).object();
+    // The first version kept one list for the downloaders: {"uids": [...]}.
+    // Read it as that, so kids it blocked can still be released; the next
+    // apply writes the per-program form.
+    for (const auto &v : root.value("uids").toArray())
+        if (v.toInteger(-1) >= 1000)
+            for (const auto &program : kDownloaders) managed[program] << uid_t(v.toInteger());
+    const auto programs = root.value("programs").toObject();
     for (auto it = programs.begin(); it != programs.end(); ++it)
         for (const auto &v : it.value().toArray())
             if (v.toInteger(-1) >= 1000) managed[it.key()] << uid_t(v.toInteger());

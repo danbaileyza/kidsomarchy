@@ -217,14 +217,31 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                 }
             }
         }
-        if (!unfinished.isEmpty() && !open.isEmpty())
+        // Shown whether or not the terminal is blocked yet: if it is, the
+        // way back is to open it for that kid for a moment.
+        QStringList closed; // unfinished kids whose terminal is already blocked
+        for (const auto &user : unfinished)
+            if (!open.contains(user) && !settings.desktopFor(user).terminal) closed << user;
+        if (!unfinished.isEmpty() && !(unsure && closed.size() == unfinished.size())) {
+            QStringList commands;
+            for (const auto &user : closed)
+                commands << "sudo kidsctl set desktop.terminal true --kid " + user + " && sudo kidsctl programs apply --kid " + user;
+            commands << "omarchy finalize user   # in each kid's account";
+            for (const auto &user : closed)
+                commands << "sudo kidsctl set desktop.terminal false --kid " + user + " && sudo kidsctl programs apply --kid " + user;
             steps << Step{unsure ? "Finish Omarchy's setup in each kid's account (skip any you've done)"
                                  : "Finish Omarchy's setup in each kid's account",
                           "New accounts need one last Omarchy step that has to run inside the account. Log in "
                           "as each kid (" + unfinished.join(", ") + "), press Super+Enter to open a terminal, "
-                          "run the command, then log out. Do this before the next step, which closes the "
-                          "terminal for them.",
-                          {"omarchy finalize user"}};
+                          "run the command, then log out." +
+                          QString(closed.isEmpty() ? " Do this before the terminal is blocked."
+                                                   : " Their terminal is already blocked, so open it for them "
+                                                     "first and close it again afterwards, as below."),
+                          commands};
+        } else if (unsure && !closed.isEmpty()) {
+            notes << "Without sudo, kidsctl setup can't see whether Omarchy's own setup was finished in each "
+                     "kid's account. sudo kidsctl setup checks it.";
+        }
         if (!open.isEmpty())
             steps << Step{"Block YouTube downloads and the terminal",
                           "The kids' accounts can't run yt-dlp, which would play any YouTube video from a "

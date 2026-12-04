@@ -2,6 +2,7 @@
 
 #include "settings.h"
 
+#include <QHash>
 #include <QList>
 #include <QString>
 #include <QStringList>
@@ -42,6 +43,9 @@ struct ProgramPlan {
     QList<uid_t> deny, release, record;
 };
 ProgramPlan planProgram(const QList<KidAccess> &kids, const QList<uid_t> &recorded, bool onlyTheseKids);
+
+// What kidsctl blocked, per program path; reads the first version's format too.
+QHash<QString, QList<uid_t>> loadManaged(const QString &path);
 
 // The accounts kidsctl blocked are recorded in <stateDir>/programs-blocked.json.
 int programsCommand(const QStringList &args, const Settings &settings, const QString &root, const QString &stateDir,

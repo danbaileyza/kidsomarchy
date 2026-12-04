@@ -25,6 +25,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonParseError>
 #include <QProcess>
 #include <QSaveFile>
 #include <QRegularExpression>
@@ -64,6 +65,42 @@ QString videoId(const QString &text) {
         }
     }
     return bare.match(id).hasMatch() ? id : QString();
+}
+
+// Reads the settings file as a JSON object, refusing anything that isn't
+// one: a half-edited file must never be treated as empty and saved over.
+bool readSettingsRoot(const QString &path, QJsonObject *root, QString *error) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = "cannot read " + path + " (try sudo)";
+        return false;
+    }
+    QJsonParseError parse;
+    const auto doc = QJsonDocument::fromJson(file.readAll(), &parse);
+    if (parse.error != QJsonParseError::NoError || !doc.isObject()) {
+        *error = path + " isn't valid JSON (" + parse.errorString() + "). Fix it with sudoedit before changing it here; nothing was written";
+        return false;
+    }
+    *root = doc.object();
+    return true;
+}
+
+// Whether the account has a usable password (passwd -S says "P"). Needs root.
+bool hasPassword(const QString &user) {
+    QProcess p;
+    p.start("passwd", {"-S", user});
+    if (!p.waitForFinished(5000) || p.exitCode() != 0) return false;
+    return QString::fromUtf8(p.readAllStandardOutput()).split(' ').value(1) == "P";
+}
+
+// Asks the parent for the kid's password on the terminal.
+bool setPassword(const QString &user) {
+    QProcess passwd;
+    passwd.setProcessChannelMode(QProcess::ForwardedChannels);
+    passwd.setInputChannelMode(QProcess::ForwardedInputChannel);
+    passwd.start("passwd", {user});
+    passwd.waitForFinished(-1);
+    return passwd.exitStatus() == QProcess::NormalExit && passwd.exitCode() == 0;
 }
 
 bool saveSettings(const QString &path, const QJsonObject &root, QString *error) {
@@ -186,9 +223,8 @@ int main(int argc, char *argv[]) {
             // only for them. Their account and files stay; the blocks on it
             // are lifted the next time `kidsctl programs apply` and
             // `kidsctl browser apply` run.
-            QFile existing(cli.value(settingsPath));
-            if (!existing.open(QIODevice::ReadOnly)) return fail("cannot read " + existing.fileName());
-            auto root = QJsonDocument::fromJson(existing.readAll()).object();
+            QJsonObject root;
+            if (!readSettingsRoot(cli.value(settingsPath), &root, &error)) return fail(error);
             QJsonArray kids;
             bool found = false;
             for (const auto &k : root.value("kids").toArray()) {
@@ -223,18 +259,16 @@ int main(int argc, char *argv[]) {
         // on, no terminal, and an empty video shelf.
         QJsonObject root{{"kids", QJsonArray{}}, {"workshop", QJsonObject{{"enabled", true}}},
                          {"desktop", QJsonObject{{"terminal", false}}}, {"tv", QJsonObject{{"videos", QJsonArray{}}}}};
-        QFile existing(cli.value(settingsPath));
-        if (existing.exists()) {
-            if (!existing.open(QIODevice::ReadOnly)) return fail("cannot read " + existing.fileName() + " (try sudo)");
-            root = QJsonDocument::fromJson(existing.readAll()).object();
-        }
+        if (QFileInfo::exists(cli.value(settingsPath)) && !readSettingsRoot(cli.value(settingsPath), &root, &error))
+            return fail(error);
         auto kids = root.value("kids").toArray();
         bool listed = false;
         for (const auto &k : kids)
             if (k.toObject().value("user").toString() == user) listed = true;
         // Already listed is fine when the account is still missing: this run
         // creates it. Otherwise there's nothing to do.
-        if (listed && getpwnam(user.toLocal8Bit().constData()))
+        if (geteuid() != 0) return fail("this creates the kid's account, so it needs sudo: sudo kidsctl kid add ...");
+        if (listed && getpwnam(user.toLocal8Bit().constData()) && hasPassword(user))
             return fail(user + " is already set up. To change them: sudo kidsctl kid remove " + user + ", then add again");
         if (!listed) {
             kids.append(QJsonObject{{"user", user}, {"name", cli.value(kidName).isEmpty() ? user : cli.value(kidName)},
@@ -243,8 +277,6 @@ int main(int argc, char *argv[]) {
         }
         Settings next;
         if (!next.loadJson(root, models, &error)) return fail(error);
-        if (geteuid() != 0) return fail("this creates the kid's account, so it needs sudo: sudo kidsctl kid add ...");
-
         // The kid's own login: an ordinary account with a private group (the
         // browser block relies on that), never an admin.
         const auto name = next.kid(user)->name;
@@ -256,15 +288,14 @@ int main(int argc, char *argv[]) {
             if (QProcess::execute("useradd", {"-m", "-U", "-s", "/bin/bash", user}) != 0)
                 return fail("couldn't create the account '" + user + "'");
             out << "Created the account '" << user << "'.\n";
+        }
+        // Without a password the kid can't log in, so the kid isn't added
+        // until it's set. Running the same command again asks again.
+        if (!hasPassword(user)) {
             out << "Now choose the password " << name << " will type at the login screen.\n";
             out.flush();
-            QProcess passwd;
-            passwd.setProcessChannelMode(QProcess::ForwardedChannels);
-            passwd.setInputChannelMode(QProcess::ForwardedInputChannel);
-            passwd.start("passwd", {user});
-            passwd.waitForFinished(-1);
-            if (passwd.exitStatus() != QProcess::NormalExit || passwd.exitCode() != 0)
-                err << "The password wasn't set. Set it with: sudo passwd " << user << "\n";
+            if (!setPassword(user) || !hasPassword(user))
+                return fail("the password wasn't set, so " + name + " wasn't added. Run the same command again to try again");
         }
         if (QProcess::execute("sh", {"-c", "id -nG \"$1\" | tr ' ' '\\n' | grep -qx wheel", "sh", user}) == 0)
             err << "Warning: " << user << " is an admin (in the wheel group) and could undo every block. "
@@ -281,10 +312,9 @@ int main(int argc, char *argv[]) {
             return fail("usage: sudo kidsctl video add LINK --title TEXT [--kid USER]");
         const auto id = videoId(args[2]);
         if (id.isEmpty()) return fail("'" + args[2] + "' isn't a YouTube video link or id");
-        QFile existing(cli.value(settingsPath));
-        if (!existing.open(QIODevice::ReadOnly))
-            return fail("cannot read " + existing.fileName() + " (add a kid first: sudo kidsctl kid add)");
-        auto root = QJsonDocument::fromJson(existing.readAll()).object();
+        if (!QFileInfo::exists(cli.value(settingsPath))) return fail("there are no settings yet: add a kid first (sudo kidsctl kid add)");
+        QJsonObject root;
+        if (!readSettingsRoot(cli.value(settingsPath), &root, &error)) return fail(error);
         auto tv = root.value("tv").toObject();
         auto videos = tv.value("videos").toArray();
         for (const auto &v : videos)

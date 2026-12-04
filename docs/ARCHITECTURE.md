@@ -392,6 +392,23 @@ with a test:
 - Workshop removed every `**` from replies, which broke code such as
   `side ** 2`. Only bold markers around words are removed now.
 
+## Fourth review (2026-12-04)
+
+Pi (as before) reviewed `6327a18..11a9000`: the terminal setting, the setup
+guide, `kid add`/`kid remove`/`video add` and the installer. Fixed:
+
+- `kid add`, `kid remove` and `video add` read a damaged settings file as
+  empty and could save over it. They now refuse and write nothing (checked by
+  hand on a truncated file).
+- The quiet installer had dropped installing missing build tools. It now
+  installs them first, in the open, before the progress bar.
+- A failed password left a kid added with an account nobody could log in to.
+  `kid add` now fails until the password is set; running it again asks again.
+- The first version's record of blocked accounts is read too (with a test).
+- `kidsctl setup` hid the "finish Omarchy's setup" step once the terminal
+  was blocked. It now shows it, with the commands to open the terminal for
+  that kid for a moment.
+
 ## Running it in development
 
 Nothing needs root, and nothing touches the real API:
