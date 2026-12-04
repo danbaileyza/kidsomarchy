@@ -10,3 +10,4 @@ build-release/
 pkgbuild/src/
 pkgbuild/pkg/
 pkgbuild/*.pkg.tar.*
+pkgbuild/build.log

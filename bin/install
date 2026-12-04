@@ -1,6 +1,39 @@
-#!/bin/sh
-# Build the release package and install it with pacman (asks for sudo).
-set -eu
+#!/bin/bash
+# Build the release package and install it, quietly. The full build output
+# goes to pkgbuild/build.log, and is shown only if something fails.
+set -uo pipefail
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT/pkgbuild"
-makepkg -fsi "$@"
+LOG="$ROOT/pkgbuild/build.log"
+: > "$LOG"
+
+bold=; dim=; off=
+if [ -t 1 ]; then bold=$(tput bold 2>/dev/null || true); dim=$(tput dim 2>/dev/null || true); off=$(tput sgr0 2>/dev/null || true); fi
+step() { printf '%s==>%s %s\n' "$bold" "$off" "$1"; }
+fail() {
+  printf '\n%sThat failed.%s The end of the log (%s):\n\n' "$bold" "$off" "$LOG"
+  tail -n 30 "$LOG"
+  exit 1
+}
+
+step "Building and testing (a minute or two)..."
+start=$SECONDS
+makepkg -f --noconfirm >>"$LOG" 2>&1 || fail
+tests=$(grep -E '^Totals:' "$LOG" | awk '{p += $2; f += $4} END {printf "%d passed, %d failed", p, f}')
+printf '    built in %ss, tests: %s\n' "$((SECONDS - start))" "$tests"
+
+pkg=$(makepkg --packagelist | head -n 1)
+step "Installing (asks for your password)..."
+sudo pacman -U --noconfirm "$pkg" >>"$LOG" 2>&1 || fail
+printf '    installed %s\n' "$(pacman -Q kidsomarchy)"
+
+cat <<MSG
+
+${bold}Next steps${off} ${dim}(once each kid has their own account, not an admin)${off}
+  1. sudo install -Dm644 /usr/share/kidsomarchy/settings.example.json /etc/kidsomarchy/settings.json
+     sudoedit /etc/kidsomarchy/settings.json        ${dim}# kids' accounts, ages, videos${off}
+  2. sudo install -Dm600 /dev/stdin /etc/credstore/kidsomarchy.anthropic-key
+     ${dim}# paste your Anthropic key, then Ctrl+D${off}
+  3. sudo systemctl enable --now kidsd
+  4. sudo kidsctl browser apply && sudo kidsctl programs apply
+MSG
