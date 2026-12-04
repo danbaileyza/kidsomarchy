@@ -3,6 +3,7 @@
 // guard let through.
 
 #include "backend.h"
+#include "readaloud.h"
 #include "preview.h"
 #include "projectfiles.h"
 
@@ -141,6 +142,31 @@ private slots:
         QCOMPARE(daemon.requests.last().value("results"), first);
         QVERIFY(!QFile::exists(tmp.filePath("Workshop/game/index.html")));
         QCOMPARE(backend.messages().last().toMap().value("text").toString(), QStringLiteral("Done!"));
+    }
+
+    void readAloud() {
+        // What's spoken: words, not emoji (engines read those out by name).
+        QCOMPARE(ReadAloud::speakable("Let's build it! ⭐🧺"), QStringLiteral("Let's build it!"));
+        QCOMPARE(ReadAloud::speakable("I made Star Catcher! 🧺 Move the basket."), QStringLiteral("I made Star Catcher! Move the basket."));
+        QCOMPARE(ReadAloud::speakable("🇿🇦 👩‍💻 ✨"), QString());
+        QCOMPARE(ReadAloud::speakable("**Bold** 5 * 3"), QStringLiteral("Bold 5 3"));
+        // No engine: nothing to show, and nothing breaks.
+        ReadAloud none({"no-such-engine"});
+        QVERIFY(!none.available());
+        none.say("hello");
+        none.setAutoRead(true);
+        none.replied("hello");
+        QVERIFY(!none.speaking());
+        // With an engine, auto-read follows the switch.
+        ReadAloud mock({"mock"});
+        QVERIFY(mock.available());
+        mock.replied("not read: auto-read is off");
+        QVERIFY(!mock.speaking());
+        mock.setAutoRead(true);
+        mock.replied("Read me.");
+        QVERIFY(QTest::qWaitFor([&] { return mock.speaking(); }, 2000));
+        mock.stop();
+        QVERIFY(QTest::qWaitFor([&] { return !mock.speaking(); }, 2000));
     }
 
     void boldMarkersOnlyAroundWords() {

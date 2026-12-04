@@ -229,6 +229,18 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                           {"sudo systemctl enable --now kidstime"}};
     }
 
+    // 5c. Read-aloud for young kids, when there's one who'd use it.
+    bool young = false;
+    if (settingsOk)
+        for (const auto &k : settings.kids()) young = young || k.age <= 8;
+    const bool speech = QFileInfo::exists(root + "/usr/lib/libflite.so") || QFileInfo::exists(root + "/usr/bin/speech-dispatcher");
+    if (young && !speech)
+        steps << Step{"Let Workshop read its replies aloud",
+                      "Flite is a small speech engine that runs on this computer, with no internet. With it, "
+                      "Workshop reads its replies aloud, by itself for kids aged 7 and under, and with a 🔊 "
+                      "button for everyone.",
+                      {"sudo pacman -S flite"}};
+
     // 6. The blocks, once the kids have accounts.
     if (!ready.isEmpty()) {
         QStringList noPolicy;

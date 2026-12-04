@@ -67,6 +67,8 @@ public:
 signals:
     void changed();
     void previewChanged();
+    // Workshop said something new (for reading aloud).
+    void replied(const QString &text);
 
 private:
     void send(QJsonObject message, std::function<void(const QJsonObject &)> done);

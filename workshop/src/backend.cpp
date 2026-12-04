@@ -221,7 +221,9 @@ void Backend::handleWorkshop(const QJsonObject &r, const QString &project, const
         emit changed();
         return;
     }
-    addMessage("workshop", withoutBold(r.value("text").toString()));
+    const auto reply = withoutBold(r.value("text").toString());
+    addMessage("workshop", reply);
+    if (!reply.trimmed().isEmpty()) emit replied(reply);
 
     if (r.value("outcome").toString() != "tool_calls") {
         m_busy = false;

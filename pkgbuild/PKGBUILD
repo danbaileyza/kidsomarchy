@@ -6,9 +6,10 @@ pkgrel=1
 pkgdesc='Kids accounts for Omarchy: picked videos, an AI building workshop, and parent controls'
 arch=('x86_64' 'aarch64')
 license=('MIT')
-depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-webengine' 'acl' 'systemd')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-webengine' 'qt6-speech' 'acl' 'systemd')
 makedepends=('gcc' 'make')
 optdepends=('chromium: the browser the kid policy is written for'
+            'flite: Workshop reads its replies aloud'
             'sddm: the login screen with names'
             'gcompris-qt: learning games for Kids Home'
             'ktuberling: a game for Kids Home'

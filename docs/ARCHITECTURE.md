@@ -392,6 +392,20 @@ with a test:
 - Workshop removed every `**` from replies, which broke code such as
   `side ** 2`. Only bold markers around words are removed now.
 
+## Read-aloud in Workshop
+
+Workshop reads its replies aloud with Qt Speech and an engine on the laptop:
+Flite first (`sudo pacman -S flite`, 8 MB, no service, no internet), then
+speech-dispatcher. Nothing is sent anywhere to be spoken. Each reply has a
+🔊 button; a "Read replies aloud" switch reads new replies by itself, on by
+default for kids aged 7 and under (the system prompt already keeps their
+replies to three short sentences). Emoji and asterisks are dropped before
+speaking, so it doesn't read out "star emoji". Speech is a little slower
+than normal. Without an engine there are no buttons. An engine whose plugin
+is installed but whose library isn't (Flite's Qt plugin comes with
+qt6-speech) reports an error at once and counts as missing; checked on this
+laptop. Tested with Qt's mock engine; Flite's real voice not yet heard here.
+
 ## Screen time
 
 `time.daily_minutes` (machine-wide, or per kid with `--kid`) is how long a

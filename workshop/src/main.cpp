@@ -3,6 +3,7 @@
 // shows only the project.
 
 #include "backend.h"
+#include "readaloud.h"
 #include "preview.h"
 #include "theme.h"
 
@@ -65,10 +66,20 @@ int main(int argc, char *argv[]) {
 
     Theme theme;
     Backend backend(socket, serverUid, workshopRoot, &guard);
+    // Read replies aloud; on by itself for kids aged 7 and under.
+    ReadAloud readAloud;
+    QObject::connect(&backend, &Backend::replied, &readAloud, &ReadAloud::replied);
+    QObject::connect(&backend, &Backend::changed, &readAloud, [&] {
+        static bool decided = false;
+        if (decided || backend.age() <= 0) return;
+        decided = true;
+        readAloud.setAutoRead(backend.age() <= 7);
+    });
 
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("readAloud", &readAloud);
     engine.rootContext()->setContextProperty("previewProfile", &profile);
     QString devProject, devSay, devShot;
 #ifdef KIDSOMARCHY_DEV

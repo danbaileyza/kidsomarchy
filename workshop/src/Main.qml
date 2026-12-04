@@ -157,6 +157,16 @@ ApplicationWindow {
                     required property var modelData
                     width: chat.width
                     height: bubble.height
+                    // Read this reply aloud.
+                    ToolButton {
+                        anchors.left: bubble.right
+                        anchors.leftMargin: 4
+                        anchors.verticalCenter: bubble.verticalCenter
+                        visible: readAloud.available && modelData.role === "workshop"
+                        text: "🔊"
+                        font.pixelSize: 20
+                        onClicked: readAloud.say(modelData.text)
+                    }
                     Rectangle {
                         id: bubble
                         anchors.right: modelData.role === "kid" ? parent.right : undefined
@@ -222,11 +232,27 @@ ApplicationWindow {
                 onClicked: backend.retry()
             }
 
-            Button {
-                text: qsTr("Fresh chat")
-                flat: true
-                enabled: backend.project !== "" && !backend.busy
-                onClicked: backend.freshChat()
+            RowLayout {
+                Layout.fillWidth: true
+                Button {
+                    text: qsTr("Fresh chat")
+                    flat: true
+                    enabled: backend.project !== "" && !backend.busy
+                    onClicked: backend.freshChat()
+                }
+                Item { Layout.fillWidth: true }
+                Button {
+                    visible: readAloud.speaking
+                    text: qsTr("⏹ Stop")
+                    flat: true
+                    onClicked: readAloud.stop()
+                }
+                Switch {
+                    visible: readAloud.available
+                    text: qsTr("Read replies aloud")
+                    checked: readAloud.autoRead
+                    onToggled: readAloud.autoRead = checked
+                }
             }
         }
 

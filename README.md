@@ -17,6 +17,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | `kidsctl`, parent settings | `models`, `show` and `set workshop.*` work |
 | Kids Home (opens at a kid's login: Kids TV, Workshop, Websites and Games pages with big tiles, log out) | Built and checked off-screen; not yet seen in a real kid login |
 | Kids TV | Plays approved videos with the guard on, tested on this machine |
+| Workshop read-aloud (🔊 per reply; automatic for ages 7 and under) | Built and tested with Qt's mock engine; needs `sudo pacman -S flite` |
 | Workshop app | Works end to end, including one real Opus 5.5 build ($0.06); the preview is proven sealed by a hostile-page test |
 | Quests | Not started |
 | Packaging, install | `bin/install` builds a release package (tests run during the build) and installs it; not installed on a real machine yet |
