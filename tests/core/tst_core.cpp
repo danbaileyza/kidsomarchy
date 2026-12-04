@@ -389,7 +389,7 @@ private slots:
         QCOMPARE(json.value("DeveloperToolsAvailability").toInt(), 2);
         QCOMPARE(json.value("DownloadRestrictions").toInt(), 3);
         QCOMPARE(json.value("BrowserGuestModeEnabled").toBool(true), false);
-        QCOMPARE(json.value("ProxyMode").toString(), QStringLiteral("direct"));
+        QCOMPARE(json.value("ProxySettings").toObject().value("ProxyMode").toString(), QStringLiteral("direct"));
     }
 
     void browserAllowlistMode() {
@@ -718,6 +718,24 @@ private slots:
         run(60, onScreen);
         QVERIFY(loggedOut.isEmpty());
         QVERIFY(!ledger.sentHome("jamie"));
+        // Second review finding: logging out during the minute, before
+        // kidstime did, and back in started another minute. Now "time's up"
+        // itself is remembered.
+        TimeLedger early(dir.filePath("early.json"));
+        QVERIFY(early.load(today));
+        Timekeeper keeper2(&early, {[&](const QString &u, const QString &t, const QString &) { said << u + ": " + t; },
+                                    [&](const QString &u) { loggedOut << u; }});
+        const QHash<QString, int> one{{"jamie", 1}};
+        said.clear();
+        loggedOut.clear();
+        QDateTime t2(today, QTime(18, 0));
+        keeper2.tick(t2, onScreen, one);
+        keeper2.tick(t2 = t2.addSecs(30), onScreen, one);
+        keeper2.tick(t2 = t2.addSecs(30), onScreen, one);
+        QCOMPARE(said.last(), QStringLiteral("jamie: Time's up for today!"));
+        keeper2.tick(t2 = t2.addSecs(30), {}, one); // she logged out herself
+        keeper2.tick(t2 = t2.addSecs(30), onScreen, one); // and back in
+        QCOMPARE(loggedOut, QStringList{"jamie"});
         // A new day starts at zero.
         QVERIFY(ledger.load(today.addDays(1)));
         QCOMPARE(ledger.usedSeconds("jamie"), 0);
@@ -769,13 +787,6 @@ private slots:
         QVERIFY(QFile::setPermissions(path + ".lock", QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther));
         QVERIFY(service.update([&] {}, today));
         QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), noOne);
-        // Review finding: anyone may flock a file they can open, so a kid
-        // could hold the lock and stop the counting. It's root's alone now,
-        // even one an older version left open to everyone.
-        QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), QFileDevice::Permissions{});
-        QVERIFY(QFile::setPermissions(path + ".lock", QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther));
-        QVERIFY(service.update([&] {}, today));
-        QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), QFileDevice::Permissions{});
         // Review finding: a damaged file became a fresh day. Now it's an
         // error, nothing changes, and nothing is written over it.
         QFile f(path);
@@ -880,6 +891,23 @@ private slots:
         QCOMPARE(programsCommand({"programs", "apply"}, mixed, dir.filePath("root"), dir.filePath("state"), {}, false), 1);
         QCOMPARE(deniedUsers(path, &error), QList<uid_t>{me->pw_uid});
         QCOMPARE(loadManaged(dir.filePath("state/programs-blocked.json")).value("/usr/bin/yt-dlp"), QList<uid_t>{me->pw_uid});
+
+        // Second review finding: a browser whose /usr/bin entry is a link
+        // (into /opt) failed and stayed open. The block goes on what it
+        // leads to; a link leading anywhere else isn't followed.
+        QVERIFY(QDir().mkpath(dir.filePath("root/opt/brave")));
+        const auto brave = dir.filePath("root/opt/brave/brave");
+        QFile b(brave);
+        QVERIFY(b.open(QIODevice::WriteOnly));
+        b.close();
+        QVERIFY(QFile::link(brave, dir.filePath("root/usr/bin/brave")));
+        QVERIFY(QFile::link(dir.filePath("elsewhere"), dir.filePath("root/usr/bin/firefox")));
+        QFile e(dir.filePath("elsewhere"));
+        QVERIFY(e.open(QIODevice::WriteOnly));
+        e.close();
+        QCOMPARE(programsCommand({"programs", "apply"}, mixed, dir.filePath("root"), dir.filePath("state"), {}, false), 1);
+        QCOMPARE(deniedUsers(brave, &error), QList<uid_t>{me->pw_uid});
+        QVERIFY(deniedUsers(dir.filePath("elsewhere"), &error).isEmpty());
     }
 
     void daemonUndoesFailedCalls() {

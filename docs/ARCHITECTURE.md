@@ -599,6 +599,28 @@ tests where the code allows:
 - Smaller: `kid add` refuses an account in `wheel`, counting its main group
   too; the login screen no longer reads a name that isn't there yet.
 
+agy then reviewed those fixes (with the diff in a file, since it may not run
+commands in plan mode). Fixed:
+
+- Logging out during the "time's up" minute, before kidstime did, and back in
+  started another minute: `sent_home` is now set when "time's up" is said.
+- A browser whose `/usr/bin` entry is a link into `/opt` failed and stayed
+  open. The block now goes on what the link leads to, if that's a root-owned
+  file under `/usr` or `/opt`; Firefox's real program in `/usr/lib` is listed.
+- `kid remove` left the kid's shell refusing terminals: `programs apply` gives
+  bash back to anyone with Kids Omarchy's shell who's no longer a kid. It
+  never switches to that shell unless it's in `/etc/shells`, and the install
+  script appends to `/etc/shells` safely. `chsh` is blocked with the terminals.
+- The shell refused too little: options that take a value (`--rcfile x`,
+  `-o vi`), `+` options and `-i` now count as interactive. It runs with `-p`.
+- The pacman hook reported success when `programs apply` failed.
+- `kidsctl setup`: asks to start kidstime even before a limit is set; says
+  when it can't read the browser rules without sudo; asks for `desktop apply`
+  again when a kid's Chromium flags still load Omarchy's extensions (as
+  accounts set up before this version do); a non-bash shell gets its own step.
+- `kid add` checks for an admin account before asking for a password.
+- `ProxyMode` became `ProxySettings`, the current policy name.
+
 Not fixed, and listed in the README: a kid's own downloads or USB stick, the
 lock screen counting as screen time, and the 30 seconds before a kid whose
 time is up is logged out again. agy's points about `python3 -m yt_dlp` and

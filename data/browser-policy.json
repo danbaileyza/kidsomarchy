@@ -14,7 +14,7 @@
     "ExtensionInstallBlocklist": ["*"],
     "BrowserGuestModeEnabled": false,
     "BrowserAddPersonEnabled": false,
-    "ProxyMode": "direct",
+    "ProxySettings": {"ProxyMode": "direct"},
     "DefaultSearchProviderEnabled": true,
     "DefaultSearchProviderName": "Google",
     "DefaultSearchProviderKeyword": "google.com",

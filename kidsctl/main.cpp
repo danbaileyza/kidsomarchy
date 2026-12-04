@@ -34,6 +34,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 
+#include <grp.h>
 #include <pwd.h>
 #include <unistd.h>
 
@@ -350,6 +351,15 @@ int main(int argc, char *argv[]) {
         const auto name = next.kid(user)->name;
         if (const struct passwd *pw = getpwnam(user.toLocal8Bit().constData())) {
             if (pw->pw_uid < 1000) return fail("'" + user + "' is one of the computer's system accounts; pick another name");
+            // An admin could undo every block; checked before anything is
+            // asked or changed. The main group counts as well as the others.
+            const struct group *wheel = getgrnam("wheel");
+            bool admin = wheel && pw->pw_gid == wheel->gr_gid;
+            for (char **m = wheel ? wheel->gr_mem : nullptr; m && *m && !admin; ++m) admin = user == QString::fromLocal8Bit(*m);
+            if (admin)
+                return fail(user + " is an admin (in the wheel group) and could undo every block, so they weren't added. "
+                            "Take that away first: sudo gpasswd -d " + user + " wheel (or, if wheel is their main group, "
+                            "sudo usermod -g " + user + " " + user + ")");
             out << "The account '" << user << "' already exists; using it.\n";
         } else {
             out.flush();
@@ -365,10 +375,6 @@ int main(int argc, char *argv[]) {
             if (!setPassword(user) || !hasPassword(user))
                 return fail("the password wasn't set, so " + name + " wasn't added. Run the same command again to try again");
         }
-        // `id -nG` lists the main group as well as the others.
-        if (QProcess::execute("sh", {"-c", "id -nG \"$1\" | tr ' ' '\\n' | grep -qx wheel", "sh", user}) == 0)
-            return fail(user + " is an admin (in the wheel group) and could undo every block, so they weren't added. "
-                        "Take that away first with: sudo gpasswd -d " + user + " wheel");
 
         if (!quietKidDesktop(user, name, &error)) err << "Warning: " << error << "\n";
         if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);

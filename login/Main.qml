@@ -13,7 +13,7 @@ Rectangle {
   readonly property color text: "#c0caf5"
   readonly property string omarchyTheme: "file:///usr/share/sddm/themes/omarchy/"
 
-  property int userIndex: Math.max(0, userModel.lastIndex)
+  property int userIndex: Math.max(0, Math.min(userModel.lastIndex, userModel.count - 1))
   // While the names are still being filled in, or if the last account to log
   // in has gone, there may be no name at that place yet.
   property string currentUser: {

@@ -11,6 +11,7 @@
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QTextStream>
@@ -232,7 +233,7 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                           "Today's screen-time file can't be read (" + damage + "), so no kid's time is being "
                           "counted. Removing it starts today's count again from zero.",
                           {"sudo rm /var/lib/kidsomarchy-time/usage.json"}};
-        if (!timeOn && anyLimit)
+        if (!timeOn)
             steps << Step{"Start the screen time service",
                           "Screen time isn't being counted: the service that counts it isn't running. It runs as "
                           "root, because only root may log someone out, and only counts, warns and logs out kids "
@@ -259,6 +260,7 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
         // there, root's, in the kid's own group, 0640, and (root can check
         // this) the same as the settings make it now.
         QStringList noPolicy, stale;
+        bool cantReadPolicy = false;
         BrowserPolicy policy;
         const bool havePolicy = policy.load(root + "/usr/share/kidsomarchy/browser-policy.json");
         for (const auto &user : ready) {
@@ -271,10 +273,20 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                 continue;
             }
             QFile file(path);
-            if (havePolicy && file.open(QIODevice::ReadOnly) &&
-                QJsonDocument::fromJson(file.readAll()).object() != policy.render(settings.browserFor(user)))
+            if (!havePolicy) continue;
+            if (!file.open(QIODevice::ReadOnly)) {
+                cantReadPolicy = true;
+                continue;
+            }
+            QJsonParseError parse;
+            const auto doc = QJsonDocument::fromJson(file.readAll(), &parse);
+            const auto want = policy.render(settings.browserFor(user));
+            if (parse.error != QJsonParseError::NoError || !doc.isObject() || want.isEmpty() || doc.object() != want)
                 stale << user;
         }
+        if (cantReadPolicy)
+            notes << "Without sudo, kidsctl setup can't check that the browser rules in place match your "
+                     "settings. sudo kidsctl setup checks them.";
         if (!noPolicy.isEmpty())
             steps << Step{"Turn on the browser block",
                           "In the kids' accounts, Chromium won't open YouTube, YouTube look-alike sites or "
@@ -294,6 +306,13 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                 const auto home = QString::fromLocal8Bit(getpwnam(user.toLocal8Bit().constData())->pw_dir);
                 // Written only once every change has gone through.
                 if (!QFileInfo::exists(root + home + "/.local/state/kidsomarchy/desktop-quiet")) noisy << user;
+                // Done before this version, Chromium's extension line may
+                // still be there; with developer tools off now, it would
+                // bring back the "Failed to load extension" boxes.
+                else {
+                    QFile flags(root + home + "/.config/chromium-flags.conf");
+                    if (flags.open(QIODevice::ReadOnly) && flags.readAll().contains("--load-extension")) noisy << user;
+                }
             }
             if (!noisy.isEmpty())
                 steps << Step{"Quiet Omarchy's grown-up notifications for " + noisy.join(", "),
@@ -315,7 +334,7 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
             if (errno == EACCES) unsure = true;
             unfinished << user;
         }
-        QStringList open, textLogin;
+        QStringList open, textLogin, otherShell, terminalOpen;
         for (const auto &user : ready) {
             const uid_t uid = getpwnam(user.toLocal8Bit().constData())->pw_uid;
             const bool terminal = settings.desktopFor(user).terminal;
@@ -324,20 +343,24 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                 if (!QFileInfo::exists(path)) continue;
                 QString e;
                 if (!deniedUsers(path, &e).contains(uid)) {
-                    open << user;
-                    break;
+                    if (!open.contains(user)) open << user;
+                    // chsh is on the list, but it isn't a terminal to open.
+                    if (kTerminals.contains(program) && program != "/usr/bin/chsh" && !terminalOpen.contains(user))
+                        terminalOpen << user;
                 }
             }
             // And text logins, on the real system. Kept apart: the terminal
             // apps themselves may well be blocked already.
             const QString shell = QString::fromLocal8Bit(getpwnam(user.toLocal8Bit().constData())->pw_shell);
-            if (root.isEmpty() && !terminal && shell != kKidShell) textLogin << user;
+            const bool bash = shell == "/bin/bash" || shell == "/usr/bin/bash";
+            if (root.isEmpty() && !terminal && bash) textLogin << user;
+            else if (root.isEmpty() && !terminal && shell != kKidShell) otherShell << user + " (" + shell + ")";
         }
         // Shown whether or not the terminal is blocked yet: if it is, the
         // way back is to open it for that kid for a moment.
         QStringList closed; // unfinished kids whose terminal is already blocked
         for (const auto &user : unfinished)
-            if (!open.contains(user) && !settings.desktopFor(user).terminal) closed << user;
+            if (!terminalOpen.contains(user) && !settings.desktopFor(user).terminal) closed << user;
         if (!unfinished.isEmpty() && !(unsure && closed.size() == unfinished.size())) {
             QStringList commands;
             for (const auto &user : closed)
@@ -366,6 +389,12 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                           "per kid later: sudo kidsctl set desktop.terminal true --kid NAME). Nothing changes for "
                           "your account. System updates put this back by themselves.",
                           {"sudo kidsctl programs apply"}};
+
+        if (!otherShell.isEmpty())
+            steps << Step{"Give " + otherShell.join(", ") + " the usual shell",
+                          "Kids Omarchy only changes the login shell of an account that uses bash, so it can "
+                          "stop text logins (Ctrl+Alt+F3). Switch it to bash, then apply the blocks again.",
+                          {"sudo usermod -s /bin/bash ACCOUNT", "sudo kidsctl programs apply"}};
 
         if (settings.videosFor(ready.first()).isEmpty() && settings.json().value("tv").toObject().value("videos").toArray().isEmpty())
             steps << Step{"Put some videos on the Kids TV shelf",

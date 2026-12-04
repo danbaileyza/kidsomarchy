@@ -3,7 +3,11 @@
 _shell=/usr/lib/kidsomarchy/bash
 
 _add_shell() {
-  grep -qxF "$_shell" /etc/shells || echo "$_shell" >> /etc/shells
+  [ -f /etc/shells ] || return 0
+  grep -qxF "$_shell" /etc/shells && return 0
+  # Start on a new line if the file doesn't end with one.
+  [ -z "$(tail -c 1 /etc/shells)" ] || echo >> /etc/shells
+  echo "$_shell" >> /etc/shells
 }
 
 post_install() {
@@ -22,5 +26,6 @@ pre_remove() {
   getent passwd | awk -F: -v s="$_shell" '$7 == s { print $1 }' | while read -r user; do
     usermod -s /bin/bash "$user"
   done
-  sed -i "\|^$_shell\$|d" /etc/shells
+  [ -f /etc/shells ] && sed -i "\|^$_shell\$|d" /etc/shells
+  return 0
 }

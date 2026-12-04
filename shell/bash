@@ -1,20 +1,29 @@
-#!/usr/bin/bash
+#!/usr/bin/bash -p
 # Kids Omarchy: the login shell of a kid whose desktop.terminal is off.
 #
 # It's named "bash" on purpose: the login screen (SDDM) starts the desktop
 # through the account's shell and only treats it as bash if the name ends in
 # /bash. Anything that runs a command or a script (the desktop session itself,
-# `$SHELL -c ...`) goes straight to the real bash. Only an interactive shell,
-# such as a text login on Ctrl+Alt+F3, is refused.
-for arg in "$@"; do
-  case $arg in
+# `$SHELL -c ...`) goes on to the real bash. An interactive shell, such as a
+# text login on Ctrl+Alt+F3, is refused. (-p: never read $BASH_ENV first.)
+args=("$@")
+run=no
+while [ $# -gt 0 ]; do
+  case $1 in
+    --) shift; [ $# -gt 0 ] && run=yes; break ;;
+    --rcfile|--init-file|-o|+o|-O|+O) shift ;;     # these take a value
     --*) ;;
-    -*c*) exec /usr/bin/bash "$@" ;;
-    -*) ;;
-    *) exec /usr/bin/bash "$@" ;;
+    [-+]*i*) run=no; break ;;                         # asks for an interactive shell
+    -*c*) run=yes ;;
+    [-+]*) ;;
+    *) run=yes; break ;;                              # a script
   esac
+  shift
 done
 
+if [ "$run" = yes ]; then
+  exec /usr/bin/bash "${args[@]}"
+fi
 echo "This account can't use a terminal. Ask a grown-up if you need one."
 sleep 5
 exit 1

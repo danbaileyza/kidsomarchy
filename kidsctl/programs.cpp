@@ -15,6 +15,8 @@
 
 #include <acl/libacl.h>
 #include <cerrno>
+#include <climits>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <pwd.h>
@@ -56,12 +58,16 @@ const QStringList kTerminals{
     "/usr/bin/rio",
     "/usr/bin/contour",
     "/usr/bin/cool-retro-term",
+    // Not a terminal, but it would let a kid with some other way to run a
+    // command put a normal shell back, and text logins with it.
+    "/usr/bin/chsh",
 };
 
 // Browsers other than Chromium: the kids' browser rules are Chromium policy,
 // so any other browser would be a way around them.
 const QStringList kOtherBrowsers{
     "/usr/bin/firefox",
+    "/usr/lib/firefox/firefox", // /usr/bin/firefox is a script that runs this
     "/usr/bin/firefox-developer-edition",
     "/usr/bin/librewolf",
     "/usr/bin/zen-browser",
@@ -91,6 +97,15 @@ bool fail(QString *error, const QString &message) {
 
 QString errnoText() {
     return QString::fromLocal8Bit(strerror(errno));
+}
+
+bool kidShellReady() {
+    if (!QFileInfo(kKidShell).isExecutable()) return false;
+    QFile shells("/etc/shells");
+    if (!shells.open(QIODevice::ReadOnly)) return false;
+    for (const auto &line : shells.readAll().split('\n'))
+        if (QString::fromLocal8Bit(line).trimmed() == kKidShell) return true;
+    return false;
 }
 
 } // namespace
@@ -239,6 +254,27 @@ bool saveManaged(const QString &path, const Managed &managed, QString *error) {
     return true;
 }
 
+// The file a program's link leads to, if it's somewhere only root may
+// change: under /usr or /opt, a regular file, owned by root. Otherwise empty,
+// with the reason: a link kidsctl can't vouch for isn't followed.
+QString programBehindLink(const QString &path, const QString &root, QString *error) {
+    char resolved[PATH_MAX];
+    if (!::realpath(path.toLocal8Bit().constData(), resolved)) {
+        if (error) *error = QStringLiteral("%1: the link leads nowhere (%2)").arg(path, errnoText());
+        return {};
+    }
+    const QString target = QString::fromLocal8Bit(resolved);
+    struct stat st {};
+    const bool placed = target.startsWith(root + "/usr/") || target.startsWith(root + "/opt/");
+    const bool regular = ::stat(resolved, &st) == 0 && S_ISREG(st.st_mode);
+    const bool rootOwned = !root.isEmpty() || st.st_uid == 0; // test folders belong to the tester
+    if (!placed || !regular || !rootOwned) {
+        if (error) *error = QStringLiteral("%1 leads to %2, which isn't a program only root may change; not blocked").arg(path, target);
+        return {};
+    }
+    return target;
+}
+
 int programsCommand(const QStringList &args, const Settings &settings, const QString &root, const QString &stateDir,
                     const QString &onlyKid, bool dryRun) {
     const auto sub = args.value(1);
@@ -288,18 +324,28 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
         const auto plan = planProgram(access, managed.value(program), keepOthers);
         next[program] = plan.record;
 
-        const auto path = root + program;
+        auto path = root + program;
         struct stat st {};
         if (::lstat(path.toLocal8Bit().constData(), &st) != 0) continue; // not installed
         any = true;
         QString error;
+        // Several browsers' /usr/bin entries are links into /opt or /usr/lib.
+        // The block goes on the program the link leads to.
+        if (S_ISLNK(st.st_mode)) {
+            path = programBehindLink(path, root, &error);
+            if (path.isEmpty()) {
+                err << error << "\n";
+                ++failures;
+                next[program] = managed.value(program);
+                continue;
+            }
+        }
         if (sub == "apply" && !dryRun) {
             if (!denyUsers(path, plan.deny, plan.release, &error)) {
                 err << error << "\n";
                 ++failures;
-                // Not changed, so remember everyone from before as well, or a
-                // block left in place would never be lifted.
-                next[program] = managed.value(program) + plan.record;
+                // Not changed, so what was recorded before still holds.
+                next[program] = managed.value(program);
                 continue;
             }
         }
@@ -340,8 +386,10 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
             }
             const bool right = a.terminal ? shell != kKidShell : shell == kKidShell;
             if (!right && sub == "apply" && !dryRun) {
-                if (!QFileInfo::exists(kKidShell)) {
-                    err << kKidShell << " is missing; reinstall Kids Omarchy\n";
+                // Logins refuse a shell that isn't in /etc/shells, so never
+                // switch to one that isn't there or isn't listed.
+                if (!a.terminal && !kidShellReady()) {
+                    err << kKidShell << " is missing or not listed in /etc/shells; reinstall Kids Omarchy\n";
                     ++failures;
                     continue;
                 }
@@ -358,6 +406,30 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
             else {
                 out << a.user << ": text logins NOT " << (a.terminal ? "allowed" : "blocked") << "\n";
                 ++failures;
+            }
+        }
+    }
+
+    // Someone kidsctl gave its shell who is no longer a kid (kid remove)
+    // gets bash back, so their terminal works again.
+    if (root.isEmpty() && !keepOthers && sub == "apply") {
+        QStringList former;
+        setpwent();
+        while (const struct passwd *pw = getpwent())
+            if (QString::fromLocal8Bit(pw->pw_shell) == kKidShell && !settings.kid(QString::fromLocal8Bit(pw->pw_name)))
+                former << QString::fromLocal8Bit(pw->pw_name);
+        endpwent();
+        for (const auto &user : former) {
+            if (dryRun) {
+                out << user << ": no longer a kid; would change the login shell back to /bin/bash\n";
+                continue;
+            }
+            out.flush();
+            if (QProcess::execute("usermod", {"-s", "/bin/bash", user}) != 0) {
+                err << user << ": couldn't change the login shell back to /bin/bash\n";
+                ++failures;
+            } else {
+                out << user << ": no longer a kid; login shell back to /bin/bash\n";
             }
         }
     }

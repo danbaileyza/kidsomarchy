@@ -183,22 +183,20 @@ void Timekeeper::tick(const QDateTime &now, const QList<KidSession> &sessions, c
             continue;
         }
         if (m_ledger->sentHome(user)) {
-            // Already logged out today: logging in again doesn't buy another
-            // minute. Out at once, and again every minute if still here.
+            // Already told today. This session gets the rest of its minute;
+            // a new one (logged in again) goes at once. Again every minute
+            // if still here.
             if (!m_timeUpAt.contains(user) || m_timeUpAt.value(user).secsTo(now) >= graceSeconds) {
                 m_actions.logOut(user);
                 m_timeUpAt.insert(user, now);
             }
             continue;
         }
-        if (!m_timeUpAt.contains(user)) {
-            m_timeUpAt.insert(user, now);
-            m_actions.notify(user, QStringLiteral("Time's up for today!"),
-                             QStringLiteral("You'll be logged out in a minute. See you tomorrow!"));
-        } else if (m_timeUpAt.value(user).secsTo(now) >= graceSeconds) {
-            m_actions.logOut(user);
-            m_ledger->setSentHome(user, true);
-            m_timeUpAt.insert(user, now); // try again after another minute if they're still here
-        }
+        // Noted as soon as "time's up" is said: logging out during the minute
+        // and back in again must not start another one.
+        m_timeUpAt.insert(user, now);
+        m_ledger->setSentHome(user, true);
+        m_actions.notify(user, QStringLiteral("Time's up for today!"),
+                         QStringLiteral("You'll be logged out in a minute. See you tomorrow!"));
     }
 }

@@ -37,7 +37,9 @@ Target = usr/bin/tilix
 Target = usr/bin/rio
 Target = usr/bin/contour
 Target = usr/bin/cool-retro-term
+Target = usr/bin/chsh
 Target = usr/bin/firefox
+Target = usr/lib/firefox/firefox
 Target = usr/bin/firefox-developer-edition
 Target = usr/bin/librewolf
 Target = usr/bin/zen-browser
@@ -55,4 +57,4 @@ Target = usr/bin/midori
 [Action]
 Description = Blocking YouTube downloaders, other browsers and terminals for kids' accounts...
 When = PostTransaction
-Exec = /bin/sh -c '[ -f /etc/kidsomarchy/settings.json ] || exit 0; /usr/bin/kidsctl programs apply; /usr/bin/kidsctl browser apply'
+Exec = /bin/sh -c '[ -f /etc/kidsomarchy/settings.json ] || exit 0; rc=0; /usr/bin/kidsctl programs apply || rc=1; /usr/bin/kidsctl browser apply || rc=1; exit $rc'
