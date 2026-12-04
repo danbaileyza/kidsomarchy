@@ -411,8 +411,11 @@ again that day gets the same minute. Today's use is kept in
 "⏱ 45 min left today") and writable only by root; a new day starts at zero.
 
 `kidsctl time` shows today's use; `sudo kidsctl time add 30 --kid jamie` gives
-extra time for today. kidstime reloads the file before each check, so extra
-time counts within 30 seconds.
+extra time for today. Both kidstime and kidsctl change the file only while
+holding a lock on it, reloading first, so neither can undo the other's
+change. A damaged file is never treated as a new day: kidstime stops
+counting and logs it, `kidsctl time` reports it, and `kidsctl setup` shows
+how to start the day's count again.
 
 **Known limits.** Omarchy's lock screen doesn't tell logind it's locked, so a
 locked screen still counts: kids should log out when they're done. Unsaved
@@ -510,6 +513,19 @@ the login screen and the automatic-login fix. Fixed:
   `sudo kidsctl setup` checks for it, so a half-done run shows up.
 - `desktop apply --kid` with a name that isn't a kid now fails instead of
   doing nothing quietly.
+
+## Sixth review (2026-12-04)
+
+Pi (as before) reviewed `cfc526e..d45a49f`: the Websites and Games pages
+and screen time. Fixed, with tests:
+
+- `time.weekend_minutes same` was refused, and `off` meant "same as
+  weekdays". Now `same` follows weekdays and `off` means no limit at weekends.
+- kidstime and `kidsctl time add` could each save an old copy of the usage
+  file over the other's change, losing extra time. Both now change it under a
+  lock, reloading first.
+- A damaged usage file was read as a new day, a full allowance, and saved
+  over. It's now an error that stops counting and is reported.
 
 ## Running it in development
 

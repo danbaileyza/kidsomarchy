@@ -713,6 +713,44 @@ private slots:
         QCOMPARE(t.dailyMinutes, 90);
         TimeSettings none;
         QCOMPARE(none.minutesFor(QDate(2026, 12, 7)), 0); // no limit unless set
+        // Review finding: "same" (-1) was refused, and "off" at weekends
+        // meant the weekday limit. -1: same as weekdays; 0: no limit.
+        QVERIFY2(TimeSettings::parse(parse(R"({"weekend_minutes": -1})"), t, &error), qPrintable(error));
+        QCOMPARE(t.minutesFor(QDate(2026, 12, 12)), 90);
+        QVERIFY(TimeSettings::parse(parse(R"({"weekend_minutes": 0})"), t, &error));
+        QCOMPARE(t.minutesFor(QDate(2026, 12, 12)), 0);
+        QVERIFY(!TimeSettings::parse(parse(R"({"daily_minutes": -1})"), t, &error));
+    }
+
+    void screenTimeLedgerIsSafe() {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("usage.json");
+        const QDate today(2026, 12, 7);
+        // Review finding: a stale writer could drop extra time. Every change
+        // goes through update(), which reloads under a lock first.
+        TimeLedger service(path), parent(path);
+        QVERIFY(service.update([&] { service.addSeconds("jamie", 600); }, today));
+        QVERIFY(parent.update([&] { parent.addBonus("jamie", 30); }, today));
+        QVERIFY(service.update([&] { service.addSeconds("jamie", 30); }, today)); // was holding the old copy
+        TimeLedger check(path);
+        QVERIFY(check.load(today));
+        QCOMPARE(check.bonusMinutes("jamie"), 30);
+        QCOMPARE(check.usedSeconds("jamie"), 630);
+        // Review finding: a damaged file became a fresh day. Now it's an
+        // error, nothing changes, and nothing is written over it.
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        f.write("{\"day\": \"2026-12-07\", \"kids\": {\"jamie\"");
+        f.close();
+        QString error;
+        QVERIFY(!check.load(today, &error));
+        QVERIFY(error.contains("damaged"));
+        QCOMPARE(check.usedSeconds("jamie"), 630); // what it had before
+        bool ran = false;
+        QVERIFY(!service.update([&] { ran = true; }, today, &error));
+        QVERIFY(!ran);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(f.readAll().endsWith("\"jamie\"")); // left as it was, for a person to look at
     }
 
     void desktopTerminalSetting() {

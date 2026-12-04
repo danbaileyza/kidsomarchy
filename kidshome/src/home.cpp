@@ -99,8 +99,8 @@ void Home::loadSites() {
         const int limit = settings.timeFor(m_user).minutesFor(QDate::currentDate());
         if (limit > 0) {
             TimeLedger ledger(m_paths.time);
-            ledger.load();
-            m_minutesLeft = int(qMax<qint64>(0, (ledger.remainingSeconds(m_user, limit) + 59) / 60));
+            if (ledger.load())
+                m_minutesLeft = int(qMax<qint64>(0, (ledger.remainingSeconds(m_user, limit) + 59) / 60));
         }
     }
     if (ok) {

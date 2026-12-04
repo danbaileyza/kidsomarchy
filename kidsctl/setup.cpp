@@ -1,6 +1,7 @@
 #include "setup.h"
 
 #include "programs.h"
+#include "screentime.h"
 #include "settings.h"
 
 #include <QDir>
@@ -213,6 +214,14 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                           "left. Give extra time on the day with: sudo kidsctl time add 30 --kid NAME. Use a "
                           "different number at weekends with time.weekend_minutes.",
                           {"sudo kidsctl set time.daily_minutes 120 --kid ACCOUNT"}};
+        // A damaged usage file stops all counting; say so loudly.
+        TimeLedger ledger(root + "/var/lib/kidsomarchy-time/usage.json");
+        QString damage;
+        if (!ledger.load(QDate::currentDate(), &damage))
+            steps << Step{"Fix screen time: it isn't counting",
+                          "Today's screen-time file can't be read (" + damage + "), so no kid's time is being "
+                          "counted. Removing it starts today's count again from zero.",
+                          {"sudo rm /var/lib/kidsomarchy-time/usage.json"}};
         if (!timeOn)
             steps << Step{"Start the screen time service",
                           "It runs as root, because only root may log someone out, and only counts, warns and logs "

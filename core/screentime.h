@@ -15,7 +15,7 @@
 // A day's allowance. 0 minutes means no limit.
 struct TimeSettings {
     int dailyMinutes = 0;
-    int weekendMinutes = -1; // -1: the same as dailyMinutes
+    int weekendMinutes = -1; // -1: the same as dailyMinutes; 0: no limit at weekends
 
     int minutesFor(const QDate &day) const;
 
@@ -32,8 +32,17 @@ class TimeLedger {
 public:
     explicit TimeLedger(QString path);
 
-    bool load(const QDate &today = QDate::currentDate());
+    // Reads today's use. A damaged or unreadable file is an error and leaves
+    // what was loaded before untouched: it must never quietly become a fresh
+    // day with a full allowance.
+    bool load(const QDate &today = QDate::currentDate(), QString *error = nullptr);
     bool save() const;
+
+    // Load, change, save, holding a lock on the file the whole time, so
+    // kidstime counting and kidsctl adding extra time can't undo each other.
+    // `change` runs only if the load worked; nothing is saved otherwise.
+    bool update(const std::function<void()> &change, const QDate &today = QDate::currentDate(),
+                QString *error = nullptr);
 
     qint64 usedSeconds(const QString &user) const { return m_used.value(user); }
     int bonusMinutes(const QString &user) const { return m_bonus.value(user); }

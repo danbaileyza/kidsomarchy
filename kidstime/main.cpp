@@ -97,16 +97,19 @@ int main(int argc, char *argv[]) {
             return;
         }
         const auto today = QDate::currentDate();
-        // Reload first: kidsctl may have added extra time since the last check.
-        if (!ledger.load(today)) qWarning("kidstime: can't read today's use");
         QStringList kids;
         QHash<QString, int> limits;
         for (const auto &k : settings.kids()) {
             kids << k.user;
             limits.insert(k.user, settings.timeFor(k.user).minutesFor(today));
         }
-        keeper.tick(QDateTime::currentDateTime(), sessions(kids), limits);
-        if (!ledger.save()) qWarning("kidstime: can't save today's use");
+        const auto found = sessions(kids);
+        // Counted under the ledger's lock, reloading first, so extra time
+        // kidsctl just added is kept. If the file can't be read, nothing is
+        // counted or saved, and it says so every time until someone looks.
+        QString ledgerError;
+        if (!ledger.update([&] { keeper.tick(QDateTime::currentDateTime(), found, limits); }, today, &ledgerError))
+            qCritical().noquote() << "kidstime: not counting:" << ledgerError;
     };
     QTimer timer;
     timer.setInterval(qBound(5, cli.value(interval).toInt(), 300) * 1000);

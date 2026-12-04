@@ -190,7 +190,7 @@ QJsonValue parseValue(const QString &key, const QString &text) {
     }
     if (key == "daily_minutes" || key == "weekend_minutes") {
         // "off" lifts the limit; weekend "same" goes back to the daily one.
-        if (text == "off" || text == "none") return key == "weekend_minutes" ? QJsonValue(-1) : QJsonValue(0);
+        if (text == "off" || text == "none") return 0;
         if (key == "weekend_minutes" && text == "same") return -1;
         bool ok = false;
         const int v = text.toInt(&ok);
@@ -423,7 +423,6 @@ int main(int argc, char *argv[]) {
         const auto path = cli.value(timeState) + "/usage.json";
         TimeLedger ledger(path);
         const auto today = QDate::currentDate();
-        if (!ledger.load(today)) return fail("cannot read " + path);
         if (args.value(1) == "add") {
             // Extra time for today only, for one kid.
             bool ok = false;
@@ -431,12 +430,12 @@ int main(int argc, char *argv[]) {
             if (args.size() != 3 || !ok || minutes < 1 || minutes > 600 || !cli.isSet(kid))
                 return fail("usage: sudo kidsctl time add MINUTES --kid USER   (1 to 600 minutes, today only)");
             if (!settings.kid(cli.value(kid))) return fail("no kid named '" + cli.value(kid) + "'");
-            ledger.addBonus(cli.value(kid), minutes);
-            if (!ledger.save()) return fail("cannot write " + path + " (try sudo)");
+            if (!ledger.update([&] { ledger.addBonus(cli.value(kid), minutes); }, today, &error)) return fail(error);
             out << "Added " << minutes << " minutes for " << cli.value(kid) << " today.\n";
             return 0;
         }
         if (args.size() != 1) return fail("usage: kidsctl time | sudo kidsctl time add MINUTES --kid USER");
+        if (!ledger.load(today, &error)) return fail(error + ". Screen time isn't being counted until it's fixed");
         for (const auto &k : settings.kids()) {
             const int limit = settings.timeFor(k.user).minutesFor(today);
             const int used = int(ledger.usedSeconds(k.user) / 60);
@@ -504,7 +503,9 @@ int main(int argc, char *argv[]) {
                 << "  browser.extra_block        " << b.extraBlock.join(",") << "\n"
                 << "  browser.allow              " << b.allow.join(",") << "\n"
                 << "  time.daily_minutes         " << (settings.timeFor(user).dailyMinutes ? QString::number(settings.timeFor(user).dailyMinutes) : QStringLiteral("off (no limit)")) << "\n"
-                << "  time.weekend_minutes       " << (settings.timeFor(user).weekendMinutes < 0 ? QStringLiteral("same") : QString::number(settings.timeFor(user).weekendMinutes)) << "\n"
+                << "  time.weekend_minutes       " << (settings.timeFor(user).weekendMinutes < 0 ? QStringLiteral("same as weekdays")
+                                                   : settings.timeFor(user).weekendMinutes == 0 ? QStringLiteral("off (no limit)")
+                                                   : QString::number(settings.timeFor(user).weekendMinutes)) << "\n"
                 << "  desktop.terminal           " << (settings.desktopFor(user).terminal ? "true" : "false") << "\n"
                 << "  desktop.games              "
                 << (settings.desktopFor(user).gamesSet ? settings.desktopFor(user).games.join(",") : QStringLiteral("(every installed game)"))

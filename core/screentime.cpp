@@ -4,7 +4,12 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QJsonParseError>
 #include <QSet>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #include <limits>
 
@@ -20,36 +25,73 @@ bool TimeSettings::parse(const QJsonObject &o, TimeSettings &result, QString *er
         const auto v = o.value(key);
         // Whole minutes, up to a day. A typo must not quietly lift the limit.
         if (!v.isDouble() || v.toDouble() != double(v.toInt()) || v.toInt() < 0 || v.toInt() > 24 * 60) {
-            if (error) *error = QStringLiteral("time.%1 must be a whole number of minutes from 0 to 1440").arg(key);
+            if (error) *error = QStringLiteral("time.%1 must be a whole number of minutes from 0 to 1440").arg(QLatin1String(key));
             return false;
         }
         *target = v.toInt();
         return true;
     };
-    if (!minutes("daily_minutes", &out.dailyMinutes) || !minutes("weekend_minutes", &out.weekendMinutes)) return false;
+    if (o.value("weekend_minutes") == QJsonValue(-1)) out.weekendMinutes = -1; // back to the daily allowance
+    else if (!minutes("weekend_minutes", &out.weekendMinutes)) return false;
+    if (!minutes("daily_minutes", &out.dailyMinutes)) return false;
     result = out;
     return true;
 }
 
 TimeLedger::TimeLedger(QString path) : m_path(std::move(path)) {}
 
-bool TimeLedger::load(const QDate &today) {
-    m_day = today;
-    m_used.clear();
-    m_bonus.clear();
+bool TimeLedger::load(const QDate &today, QString *error) {
+    auto fail = [error](const QString &why) {
+        if (error) *error = why;
+        return false;
+    };
+    QHash<QString, qint64> used;
+    QHash<QString, int> bonus;
     QFile file(m_path);
-    if (!file.exists()) return true;
-    if (!file.open(QIODevice::ReadOnly)) return false;
-    const auto root = QJsonDocument::fromJson(file.readAll()).object();
-    // Another day's file counts for nothing today.
-    if (QDate::fromString(root.value("day").toString(), Qt::ISODate) != today) return true;
-    const auto kids = root.value("kids").toObject();
-    for (auto it = kids.begin(); it != kids.end(); ++it) {
-        const auto k = it.value().toObject();
-        m_used.insert(it.key(), qMax<qint64>(0, qint64(k.value("seconds").toDouble())));
-        m_bonus.insert(it.key(), qMax(0, k.value("bonus_minutes").toInt()));
+    if (file.exists()) {
+        if (!file.open(QIODevice::ReadOnly)) return fail(QStringLiteral("can't read %1").arg(m_path));
+        QJsonParseError parse;
+        const auto doc = QJsonDocument::fromJson(file.readAll(), &parse);
+        if (parse.error != QJsonParseError::NoError || !doc.isObject())
+            return fail(QStringLiteral("%1 is damaged (%2)").arg(m_path, parse.errorString()));
+        const auto root = doc.object();
+        const auto day = QDate::fromString(root.value("day").toString(), Qt::ISODate);
+        if (!day.isValid()) return fail(QStringLiteral("%1 has no valid day").arg(m_path));
+        // Another day's use counts for nothing today.
+        if (day == today) {
+            const auto kids = root.value("kids").toObject();
+            for (auto it = kids.begin(); it != kids.end(); ++it) {
+                const auto k = it.value().toObject();
+                used.insert(it.key(), qMax<qint64>(0, qint64(k.value("seconds").toDouble())));
+                bonus.insert(it.key(), qMax(0, k.value("bonus_minutes").toInt()));
+            }
+        }
     }
+    m_day = today;
+    m_used = used;
+    m_bonus = bonus;
     return true;
+}
+
+bool TimeLedger::update(const std::function<void()> &change, const QDate &today, QString *error) {
+    // An exclusive lock on a file beside the ledger, held from reading to
+    // replacing it. Readers (Kids Home) don't need it: the replace is atomic.
+    const auto lockPath = (m_path + ".lock").toLocal8Bit();
+    const int fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (fd < 0) {
+        if (error) *error = QStringLiteral("can't lock %1 (try sudo)").arg(m_path);
+        return false;
+    }
+    ::flock(fd, LOCK_EX);
+    bool ok = load(today, error);
+    if (ok) {
+        change();
+        ok = save();
+        if (!ok && error) *error = QStringLiteral("can't write %1 (try sudo)").arg(m_path);
+    }
+    ::flock(fd, LOCK_UN);
+    ::close(fd);
+    return ok;
 }
 
 bool TimeLedger::save() const {
