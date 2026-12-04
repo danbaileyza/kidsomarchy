@@ -1,4 +1,3 @@
-# Not installed yet. Install with the package once it exists; see docs/ARCHITECTURE.md.
 [Unit]
 Description=Kids Omarchy daemon (Kids TV shelf, Workshop)
 After=network-online.target

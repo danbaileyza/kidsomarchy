@@ -41,7 +41,9 @@ plain HTTP (`core/anthropic.cpp`).
 | `workshop/` | Workshop app: chat, confined file tools, sealed preview (see its README) |
 | `quests/` | Not started; see its README |
 | `data/` | `models.json` (allowlist and prices), the Workshop system prompt, an example settings file |
-| `systemd/` | Service unit and sysusers entry (not installed yet) |
+| `systemd/` | Service unit and sysusers entry |
+| `pacman/` | Hook that re-blocks `yt-dlp` after updates |
+| `pkgbuild/` | The Arch package (`bin/install`) |
 | `tests/` | Qt Test suites; `bin/test` runs them offscreen |
 
 ## Trust boundaries

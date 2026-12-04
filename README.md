@@ -18,7 +18,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | Kids TV | Plays approved videos with the guard on, tested on this machine |
 | Workshop app | Works end to end, including one real Opus 5.5 build ($0.06); the preview is proven sealed by a hostile-page test |
 | Quests | Not started |
-| Packaging, install | Not started; nothing has been installed |
+| Packaging, install | `bin/install` builds a release package (tests run during the build) and installs it; not installed on a real machine yet |
 | Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser apply` writes it; checked in a real kid account: YouTube blocked, other sites open, the parent unaffected |
 | Adding kids and videos | Edit the settings JSON by hand for now; no playlists, channels or "ask for a video" queue yet |
 | Transcripts and flags for parents | `sudo kidsctl transcripts [--flags]`; no notification yet |
@@ -32,6 +32,27 @@ Needs Omarchy's Qt toolchain plus `qt6-webengine`.
 bin/build
 bin/test
 ```
+
+## Install
+
+```sh
+bin/install          # builds the package and installs it with pacman (sudo)
+```
+
+Then, as the installer prints:
+
+```sh
+sudo install -Dm644 /usr/share/kidsomarchy/settings.example.json /etc/kidsomarchy/settings.json
+sudoedit /etc/kidsomarchy/settings.json          # your kids' accounts, ages, videos
+sudo install -Dm600 /dev/stdin /etc/credstore/kidsomarchy.anthropic-key   # paste the key, Ctrl+D
+sudo systemctl enable --now kidsd
+sudo kidsctl browser apply && sudo kidsctl programs apply
+```
+
+The package installs `kidsd`, `kidsctl`, `kidstv` and `workshop`, the
+service and its `kidsd` account, launcher entries, and a pacman hook that
+re-blocks `yt-dlp` after updates. Kids TV and Workshop are release builds:
+no `--dev` switches, and they trust only the `kidsd` account.
 
 ## Parent settings
 

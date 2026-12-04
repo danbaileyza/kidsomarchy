@@ -1,13 +1,15 @@
 # Package upgrades replace yt-dlp and drop the ACL that blocks it for the
-# kids' accounts, so block it again after every install or upgrade of it.
+# kids' accounts, so block it again after every install or upgrade of it,
+# and of Kids Omarchy itself. Nothing to do until the parent has settings.
 [Trigger]
 Operation = Install
 Operation = Upgrade
 Type = Path
 Target = usr/bin/yt-dlp
 Target = usr/bin/youtube-dl
+Target = usr/bin/kidsctl
 
 [Action]
 Description = Blocking YouTube downloaders for kids' accounts...
 When = PostTransaction
-Exec = /usr/bin/kidsctl programs apply
+Exec = /bin/sh -c '[ -f /etc/kidsomarchy/settings.json ] || exit 0; /usr/bin/kidsctl programs apply'

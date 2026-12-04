@@ -1,0 +1,62 @@
+# Kids Omarchy: Kids TV, Workshop, the kidsd service and kidsctl, built from
+# this checkout. bin/install builds and installs it with makepkg.
+pkgname=kidsomarchy
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Kids accounts for Omarchy: picked videos, an AI building workshop, and parent controls'
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'qt6-webengine' 'acl' 'systemd')
+makedepends=('gcc' 'make')
+optdepends=('chromium: the browser the kid policy is written for')
+options=('!debug')
+install=kidsomarchy.install
+source=()
+sha256sums=()
+
+_root() { cd "$startdir/.."; }
+
+build() {
+  _root
+  # A release build: no KIDSOMARCHY_DEV, so the apps have no test switches
+  # and trust only the real kidsd account.
+  rm -rf build-release
+  mkdir build-release
+  cd build-release
+  qmake6 ../kidsomarchy.pro
+  make -j"$(nproc)"
+}
+
+check() {
+  _root
+  cd build-release
+  export QT_QPA_PLATFORM=offscreen
+  tests/core/tst_core
+  tests/guard/tst_guard
+  tests/workshop/files/tst_files
+  tests/workshop/preview/tst_preview
+}
+
+package() {
+  _root
+  local b=build-release
+  install -Dm755 $b/kidsd/kidsd "$pkgdir/usr/bin/kidsd"
+  install -Dm755 $b/kidsctl/kidsctl "$pkgdir/usr/bin/kidsctl"
+  install -Dm755 $b/kidstv/kidstv "$pkgdir/usr/bin/kidstv"
+  install -Dm755 $b/workshop/workshop "$pkgdir/usr/bin/workshop"
+
+  install -Dm644 data/models.json "$pkgdir/usr/share/kidsomarchy/models.json"
+  install -Dm644 data/browser-policy.json "$pkgdir/usr/share/kidsomarchy/browser-policy.json"
+  install -Dm644 data/settings.example.json "$pkgdir/usr/share/kidsomarchy/settings.example.json"
+
+  install -Dm644 systemd/kidsd.service "$pkgdir/usr/lib/systemd/system/kidsd.service"
+  install -Dm644 systemd/kidsomarchy.sysusers "$pkgdir/usr/lib/sysusers.d/kidsomarchy.conf"
+  install -Dm644 pacman/kidsomarchy-programs.hook "$pkgdir/usr/share/libalpm/hooks/kidsomarchy-programs.hook"
+
+  install -Dm644 kidstv/pkgbuild/kidstv.desktop "$pkgdir/usr/share/applications/kidstv.desktop"
+  install -Dm644 kidstv/pkgbuild/kidstv.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/kidstv.svg"
+  install -Dm644 workshop/pkgbuild/workshop.desktop "$pkgdir/usr/share/applications/workshop.desktop"
+  install -Dm644 workshop/pkgbuild/workshop.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/workshop.svg"
+
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

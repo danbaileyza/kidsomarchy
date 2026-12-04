@@ -1,0 +1,6 @@
+#!/bin/sh
+# Build the release package and install it with pacman (asks for sudo).
+set -eu
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$ROOT/pkgbuild"
+makepkg -fsi "$@"
