@@ -435,6 +435,23 @@ private slots:
         QVERIFY(error.contains("nope"));
     }
 
+    void sitesForKidsHome() {
+        BrowserPolicy policy;
+        QVERIFY(policy.load(QStringLiteral(SOURCE_ROOT "/data/browser-policy.json")));
+        BrowserSettings s;
+        s.allow = {"nasa.gov", "pbskids.org"};
+        const auto sites = policy.sitesFor(s);
+        QCOMPARE(sites.first().host, QStringLiteral("pbskids.org"));
+        QCOMPARE(sites.first().name, QStringLiteral("PBS Kids"));
+        // pbskids.org is listed once, and an added site shows its address.
+        QCOMPARE(std::count_if(sites.cbegin(), sites.cend(), [](const Site &x) { return x.host == "pbskids.org"; }), 1);
+        QCOMPARE(sites.last().host, QStringLiteral("nasa.gov"));
+        QCOMPARE(sites.last().name, QStringLiteral("nasa.gov"));
+        // Every starter site has a name.
+        for (const auto &site : sites)
+            if (site.host != "nasa.gov") QVERIFY2(site.name != site.host, qPrintable(site.host));
+    }
+
     void browserPerKidOverride() {
         const auto m = catalog();
         Settings s;

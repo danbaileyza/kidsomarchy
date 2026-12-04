@@ -3,6 +3,11 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QVariantMap>
+
+#include "browserpolicy.h"
+#include "models.h"
+#include "settings.h"
 
 #include <pwd.h>
 #include <sys/socket.h>
@@ -12,8 +17,9 @@ qint64 Home::serviceUid() {
     return pw ? qint64(pw->pw_uid) : -1;
 }
 
-Home::Home(QString socketPath, qint64 serverUid, QObject *parent)
-    : QObject(parent), m_socketPath(std::move(socketPath)), m_serverUid(serverUid) {
+Home::Home(QString socketPath, qint64 serverUid, Paths paths, QString user, QObject *parent)
+    : QObject(parent), m_socketPath(std::move(socketPath)), m_serverUid(serverUid), m_paths(std::move(paths)),
+      m_user(std::move(user)) {
     connect(&m_socket, &QLocalSocket::connected, this, [this] {
         // Only the kidsd account may answer.
         struct ucred cred {};
@@ -52,6 +58,7 @@ Home::Home(QString socketPath, qint64 serverUid, QObject *parent)
                        : blocked == "over_budget" ? "used_up"
                        : "open";
             m_status = "ready";
+            loadSites();
             emit changed();
         }
     });
@@ -68,6 +75,30 @@ void Home::hello() {
     if (m_status == "not_a_kid" || m_status == "untrusted") return;
     m_socket.abort();
     m_socket.connectToServer(m_socketPath);
+}
+
+void Home::loadSites() {
+    // Read fresh each time, so sites the parent adds show up within a minute.
+    ModelCatalog models;
+    Settings settings;
+    BrowserPolicy policy;
+    QVariantList sites;
+    if (models.load(m_paths.models) && settings.load(m_paths.settings, models) && policy.load(m_paths.browser)
+        && settings.kid(m_user)) {
+        for (const auto &site : policy.sitesFor(settings.browserFor(m_user)))
+            sites << QVariantMap{{"host", site.host}, {"name", site.name}, {"emoji", site.emoji}};
+    }
+    m_sites = sites;
+}
+
+void Home::openSite(const QString &host) {
+    for (const auto &v : m_sites) {
+        if (v.toMap().value("host").toString() != host) continue;
+        // The host came from the parent's settings and was checked there:
+        // a bare site name, no scheme, path or spaces.
+        QProcess::startDetached("omarchy-launch-browser", {"https://" + host});
+        return;
+    }
 }
 
 void Home::open(const QString &what) {

@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <QImage>
 #include <QStandardPaths>
+#include <pwd.h>
 #include <unistd.h>
 
 int main(int argc, char *argv[]) {
@@ -33,23 +34,38 @@ int main(int argc, char *argv[]) {
 #ifdef KIDSOMARCHY_DEV
     QCommandLineOption dev("dev", "Talk to a development kidsd (kidsd --dev).");
     QCommandLineOption shot("shot", "With --dev, save the window here once ready, then quit.", "file");
-    cli.addOptions({dev, shot});
+    QCommandLineOption page("page", "With --dev --shot, show this page first: home or sites.", "name");
+    QCommandLineOption settingsPath("settings", "With --dev, read these settings.", "path");
+    QCommandLineOption dataDir("data", "With --dev, read models.json and browser-policy.json from here.", "dir");
+    QCommandLineOption devUser("user", "With --dev, the kid's account name to read settings for.", "name");
+    cli.addOptions({dev, shot, page, settingsPath, dataDir, devUser});
 #endif
     cli.process(app);
 
     QString socket = QStringLiteral("/run/kidsomarchy/kidsd.sock");
     qint64 serverUid = Home::serviceUid();
-    QString shotPath;
+    QString shotPath, startPage;
+    Home::Paths paths;
+    // The kid is whoever runs Home; the account name comes from the system.
+    const struct passwd *pw = getpwuid(getuid());
+    QString user = pw ? QString::fromLocal8Bit(pw->pw_name) : QString();
 #ifdef KIDSOMARCHY_DEV
     if (cli.isSet(dev)) {
         socket = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/kidsomarchy-dev.sock";
         serverUid = getuid();
         shotPath = cli.value(shot);
+        startPage = cli.value(page);
+        if (cli.isSet(settingsPath)) paths.settings = cli.value(settingsPath);
+        if (cli.isSet(dataDir)) {
+            paths.models = cli.value(dataDir) + "/models.json";
+            paths.browser = cli.value(dataDir) + "/browser-policy.json";
+        }
+        if (cli.isSet(devUser)) user = cli.value(devUser);
     }
 #endif
 
     Theme theme;
-    Home home(socket, serverUid);
+    Home home(socket, serverUid, paths, user);
     if (cli.isSet(autostart)) {
         // Decide before any window shows: a grown-up never sees it, and
         // without kidsd there's nothing to offer.
@@ -62,6 +78,7 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("home", &home);
     engine.rootContext()->setContextProperty("waitForKid", cli.isSet(autostart));
+    engine.rootContext()->setContextProperty("startPage", startPage);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
     if (!shotPath.isEmpty()) {

@@ -402,6 +402,17 @@ without showing a window in a grown-up's account or when kidsd isn't running
 (about 50 ms). It's also in the launcher as "Home". It only starts fixed
 programs; nothing a kid types reaches a command line.
 
+**Websites.** Kids Home's Websites button opens a page of tiles, one per
+site: the starter list (PBS Kids, Starfall, Nat Geo Kids, Sesame Street,
+Highlights Kids, Storyline Online, Scratch, Code.org, Khan Academy,
+Wikipedia) and the sites the parent added for that kid. Each shows the
+site's own icon when it loads, or an emoji from `site_info` in
+`browser-policy.json`. A click opens the site in the browser; Home opens only
+sites on that kid's list, read from the parent's settings for the account
+running Home, so a kid can't add their own. The tiles are the same in either
+browser mode: in blocklist mode they're suggestions, in allowlist mode
+they're the whole list. "Open the browser" opens an empty window.
+
 **Omarchy's grown-up prompts.** A new Omarchy account shows setup toasts at
 its first login (keybindings, git, coding agent, Wi-Fi, fingerprint, updates)
 and later reminders after each Omarchy update. `kidsctl desktop apply` (and

@@ -73,6 +73,7 @@ bool BrowserPolicy::loadJson(const QJsonObject &root, QString *error) {
     m_allowedUnpacked = strings(root.value("allowed_unpacked_extensions"));
     m_groups = root.value("block_groups").toObject();
     m_starter = strings(root.value("starter_allowlist"));
+    m_siteInfo = root.value("site_info").toObject();
     if (m_policy.isEmpty() || m_groups.isEmpty()) return fail(error, "browser policy data is missing 'policy' or 'block_groups'");
     return true;
 }
@@ -128,4 +129,16 @@ QJsonObject BrowserPolicy::render(const BrowserSettings &settings, QString *erro
         policy.insert("URLBlocklist", QJsonArray::fromStringList(blocked));
     }
     return policy;
+}
+
+QList<Site> BrowserPolicy::sitesFor(const BrowserSettings &settings) const {
+    QList<Site> sites;
+    QStringList seen;
+    for (const auto &host : m_starter + settings.allow) {
+        if (seen.contains(host) || !BrowserSettings::validHost(host)) continue;
+        seen << host;
+        const auto info = m_siteInfo.value(host).toObject();
+        sites << Site{host, info.value("name").toString(host), info.value("emoji").toString(QStringLiteral("🌐"))};
+    }
+    return sites;
 }

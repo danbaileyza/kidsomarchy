@@ -21,6 +21,13 @@ struct BrowserSettings {
     static bool validHost(const QString &host);
 };
 
+// One website a kid can open from Kids Home.
+struct Site {
+    QString host;
+    QString name;  // "PBS Kids"; the host when the data has no name for it
+    QString emoji; // shown when the site's own icon can't be loaded
+};
+
 class BrowserPolicy {
 public:
     bool load(const QString &path, QString *error = nullptr);
@@ -37,9 +44,14 @@ public:
     // path), written in the letters a to p.
     static QString unpackedExtensionId(const QString &path);
 
+    // The sites to offer a kid as tiles: the starter list, then the sites the
+    // parent added for them, without repeats.
+    QList<Site> sitesFor(const BrowserSettings &settings) const;
+
 private:
     QJsonObject m_policy;
     QStringList m_allowedUnpacked;
     QJsonObject m_groups;
     QStringList m_starter;
+    QJsonObject m_siteInfo;
 };

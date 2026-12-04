@@ -1,5 +1,5 @@
 {
-  "_comment": "Chromium policy for kids' accounts. kidsctl browser apply merges 'policy' with the parent's browser settings and writes it to Chromium's managed-policy folder, readable only by the kidsomarchy-kids group, so the parent's own browser is unaffected. Policy names: https://chromeenterprise.google/policies/",
+  "_comment": "Chromium policy for kids' accounts. kidsctl browser apply merges 'policy' with the parent's browser settings and writes it to Chromium's managed-policy folder, one file per kid, readable only by that kid, so the parent's own browser is unaffected. Policy names: https://chromeenterprise.google/policies/",
   "policy": {
     "ForceGoogleSafeSearch": true,
     "ForceYouTubeRestrict": 2,
@@ -31,12 +31,25 @@
       "hosts": ["tiktok.com", "instagram.com", "facebook.com", "snapchat.com", "x.com", "twitter.com", "reddit.com", "twitch.tv", "kick.com", "dailymotion.com", "threads.net"]
     }
   },
+  "_sites_comment": "How the starter sites look on Kids Home's Websites page. Sites a parent adds without an entry here show their own icon and address.",
+  "site_info": {
+    "pbskids.org": {"name": "PBS Kids", "emoji": "🦊"},
+    "starfall.com": {"name": "Starfall", "emoji": "⭐"},
+    "kids.nationalgeographic.com": {"name": "Nat Geo Kids", "emoji": "🐼"},
+    "sesamestreet.org": {"name": "Sesame Street", "emoji": "🧸"},
+    "highlightskids.com": {"name": "Highlights Kids", "emoji": "🧩"},
+    "storylineonline.net": {"name": "Storyline Online", "emoji": "📚"},
+    "scratch.mit.edu": {"name": "Scratch", "emoji": "🐱"},
+    "code.org": {"name": "Code.org", "emoji": "💻"},
+    "khanacademy.org": {"name": "Khan Academy", "emoji": "🧮"},
+    "wikipedia.org": {"name": "Wikipedia", "emoji": "📖"}
+  },
   "starter_allowlist": [
     "pbskids.org",
     "starfall.com",
     "kids.nationalgeographic.com",
     "sesamestreet.org",
-    "highlightskids.org",
+    "highlightskids.com",
     "storylineonline.net",
     "scratch.mit.edu",
     "code.org",
