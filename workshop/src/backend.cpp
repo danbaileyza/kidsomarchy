@@ -7,6 +7,7 @@
 #include <QImage>
 #include <QJsonDocument>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QUrl>
 
 #include <pwd.h>
@@ -220,9 +221,7 @@ void Backend::handleWorkshop(const QJsonObject &r, const QString &project, const
         emit changed();
         return;
     }
-    // The chat shows plain text. The prompt asks for no Markdown, but bold
-    // markers still slip through sometimes; drop them rather than show them.
-    addMessage("workshop", r.value("text").toString().remove(QStringLiteral("**")));
+    addMessage("workshop", withoutBold(r.value("text").toString()));
 
     if (r.value("outcome").toString() != "tool_calls") {
         m_busy = false;
@@ -248,6 +247,14 @@ void Backend::handleWorkshop(const QJsonObject &r, const QString &project, const
     else if (!m_previewUrl.isEmpty()) setPreview(QUrl(m_previewUrl).path().mid(1)); // reload after edits
 
     sendResults(results);
+}
+
+QString Backend::withoutBold(QString text) {
+    // The chat shows plain text. The prompt asks for no Markdown, but bold
+    // still slips through sometimes. Only markers hugging words go
+    // ("**Star Catcher**"), so code like "score ** 2" is left alone.
+    static const QRegularExpression bold(QStringLiteral("\\*\\*(?=\\S)([^*\\n]*?\\S)\\*\\*"));
+    return text.replace(bold, QStringLiteral("\\1"));
 }
 
 QJsonObject Backend::runTool(const QString &root, const QString &project, const QJsonObject &call, QString *showPath) {

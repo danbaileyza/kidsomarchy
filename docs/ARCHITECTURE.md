@@ -278,7 +278,12 @@ link to yt-dlp, which finds the video stream.
 `sudo kidsctl programs apply` gives `/usr/bin/yt-dlp` (and `youtube-dl`, if
 installed) a "no access" ACL entry for each kid's account. Read is denied as
 well as run, because yt-dlp is a Python zip app and `python3 /usr/bin/yt-dlp`
-would otherwise still work. Nothing changes for other accounts.
+would otherwise still work. Nothing changes for other accounts, and entries
+someone else added stay: kidsctl records the accounts it blocked in
+`/var/lib/kidsomarchy/programs-blocked.json` and only adds or removes those.
+If a kid in the settings has no account yet (or names a system account), it
+changes nothing and fails, so no kid is quietly left unblocked. `--kid USER`
+blocks just that kid.
 `kidsctl programs status` lists who is blocked and exits non-zero if a kid
 isn't. Upgrading the package replaces the file and drops the entry, so
 `pacman/kidsomarchy-programs.hook` runs `kidsctl programs apply` after every
@@ -348,6 +353,20 @@ wasn't Gemini. Fixed, each with a test:
 - "Fresh chat" said it had reset even when kidsd answered "busy", and a late
   reply could clear another project's chat. It now checks the answer and the
   project.
+
+## Third review (2026-12-04)
+
+Pi (as before) reviewed `4351f94..5926e47`: the retry and closed-status work,
+the `yt-dlp` block, the developer-tools change and the package. Fixed, each
+with a test:
+
+- `kidsctl programs` skipped kids without an account and still succeeded. It
+  now fails and changes nothing.
+- It removed every per-account entry on `yt-dlp`, including ones an
+  administrator added. It now changes only the accounts it recorded.
+- `--kid` was ignored by `kidsctl programs`.
+- Workshop removed every `**` from replies, which broke code such as
+  `side ** 2`. Only bold markers around words are removed now.
 
 ## Running it in development
 

@@ -18,11 +18,14 @@
 // its ACL, so a pacman hook runs `kidsctl programs apply` after each one.
 extern const QStringList kBlockedPrograms;
 
-// Replaces the file's named-user entries with a no-access entry for each uid.
-// The owner, group and other permissions are left as they are.
-bool denyUsers(const QString &path, const QList<uid_t> &uids, QString *error);
+// Gives each uid in `deny` a no-access entry and removes the entries for the
+// uids in `release`. Every other entry, and the owner, group and other
+// permissions, are left as they are.
+bool denyUsers(const QString &path, const QList<uid_t> &deny, const QList<uid_t> &release, QString *error);
 
 // The uids with a no-access entry on the file.
 QList<uid_t> deniedUsers(const QString &path, QString *error);
 
-int programsCommand(const QStringList &args, const Settings &settings, const QString &root, bool dryRun);
+// The accounts kidsctl blocked are recorded in <stateDir>/programs-blocked.json.
+int programsCommand(const QStringList &args, const Settings &settings, const QString &root, const QString &stateDir,
+                    const QString &onlyKid, bool dryRun);

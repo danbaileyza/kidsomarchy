@@ -143,6 +143,14 @@ private slots:
         QCOMPARE(backend.messages().last().toMap().value("text").toString(), QStringLiteral("Done!"));
     }
 
+    void boldMarkersOnlyAroundWords() {
+        // Review finding: removing every "**" broke code like "score ** 2".
+        QCOMPARE(Backend::withoutBold("I made **Star Catcher**!"), QStringLiteral("I made Star Catcher!"));
+        QCOMPARE(Backend::withoutBold("area = side ** 2"), QStringLiteral("area = side ** 2"));
+        QCOMPARE(Backend::withoutBold("**a** and **b c**"), QStringLiteral("a and b c"));
+        QCOMPARE(Backend::withoutBold("x ** y ** z"), QStringLiteral("x ** y ** z"));
+    }
+
     void appSaysClosedBeforeTheKidTypes() {
         QTemporaryDir tmp;
         FakeDaemon daemon;

@@ -532,21 +532,48 @@ private slots:
         QVERIFY(f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner | QFile::ReadGroup
                                  | QFile::ExeGroup | QFile::ReadOther | QFile::ExeOther));
         QString error;
-        QVERIFY2(denyUsers(path, {60001, 60002}, &error), qPrintable(error));
-        auto denied = deniedUsers(path, &error);
-        std::sort(denied.begin(), denied.end());
-        QCOMPARE(denied, (QList<uid_t>{60001, 60002}));
+        // An administrator's own entry, which kidsctl must leave alone.
+        QVERIFY2(denyUsers(path, {60009}, {}, &error), qPrintable(error));
+        QVERIFY2(denyUsers(path, {60001, 60002}, {}, &error), qPrintable(error));
+        auto sorted = [&] {
+            auto d = deniedUsers(path, &error);
+            std::sort(d.begin(), d.end());
+            return d;
+        };
+        QCOMPARE(sorted(), (QList<uid_t>{60001, 60002, 60009}));
         // Everyone else keeps the usual 0755.
         const auto groupOther = QFile::ReadOther | QFile::ExeOther | QFile::ReadGroup | QFile::ExeGroup;
         QCOMPARE(QFileInfo(path).permissions() & groupOther, groupOther);
-        // A kid removed from the settings gets access back.
-        QVERIFY2(denyUsers(path, {60002}, &error), qPrintable(error));
-        QCOMPARE(deniedUsers(path, &error), (QList<uid_t>{60002}));
-        QVERIFY2(denyUsers(path, {}, &error), qPrintable(error));
-        QVERIFY(deniedUsers(path, &error).isEmpty());
+        // A kid taken out of the settings gets access back; others stay.
+        QVERIFY2(denyUsers(path, {60002}, {60001}, &error), qPrintable(error));
+        QCOMPARE(sorted(), (QList<uid_t>{60002, 60009}));
+        QVERIFY2(denyUsers(path, {}, {60002}, &error), qPrintable(error));
+        QCOMPARE(sorted(), (QList<uid_t>{60009}));
         // A symlink isn't followed.
         QVERIFY(QFile::link(path, dir.filePath("link")));
-        QVERIFY(!denyUsers(dir.filePath("link"), {60001}, &error));
+        QVERIFY(!denyUsers(dir.filePath("link"), {60001}, {}, &error));
+    }
+
+    void programsRefuseMissingAccounts() {
+        // Review finding: a kid without an account was skipped and the
+        // command still succeeded. Now nothing changes and it fails.
+        QTemporaryDir dir;
+        QVERIFY(QDir().mkpath(dir.filePath("root/usr/bin")));
+        const auto path = dir.filePath("root/usr/bin/yt-dlp");
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.close();
+        ModelCatalog models;
+        QVERIFY(models.load(QStringLiteral(SOURCE_ROOT "/data/models.json")));
+        Settings settings;
+        QString error;
+        // jamie and sam have no accounts here.
+        QVERIFY(settings.loadJson(parse(kSettings), models, &error));
+        QCOMPARE(programsCommand({"programs", "apply"}, settings, dir.filePath("root"), dir.filePath("state"), {}, false), 1);
+        QVERIFY(deniedUsers(path, &error).isEmpty());
+        QVERIFY(!QFile::exists(dir.filePath("state/programs-blocked.json")));
+        QCOMPARE(programsCommand({"programs", "status"}, settings, dir.filePath("root"), dir.filePath("state"), {}, false), 1);
+        QCOMPARE(programsCommand({"programs", "apply"}, settings, dir.filePath("root"), dir.filePath("state"), "nobody-here", false), 1);
     }
 
     void daemonUndoesFailedCalls() {

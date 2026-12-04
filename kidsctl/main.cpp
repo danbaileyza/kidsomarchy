@@ -145,7 +145,8 @@ int main(int argc, char *argv[]) {
     BrowserPolicy browser;
     if (!browser.load(cli.value(browserData), &error)) return fail(error);
 
-    if (args[0] == "programs") return programsCommand(args, settings, cli.value(programRoot), cli.isSet(dryRun));
+    if (args[0] == "programs") return programsCommand(args, settings, cli.value(programRoot), cli.value(stateDir), cli.value(kid),
+                                                         cli.isSet(dryRun));
 
     if (args[0] == "browser")
         return browserCommand(args, settings, browser, cli.value(kid), cli.value(policyDir), cli.isSet(dryRun));

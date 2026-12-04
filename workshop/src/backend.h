@@ -57,6 +57,9 @@ public:
     Q_INVOKABLE QString lockdownScript() const;
     Q_INVOKABLE bool saveWindow(QObject *window, const QString &path) const; // development checks
 
+    // Drops Markdown bold markers around words. Public for tests.
+    static QString withoutBold(QString text);
+
     // Runs one tool call from the model. Public for tests.
     static QJsonObject runTool(const QString &workshopRoot, const QString &project, const QJsonObject &call,
                                QString *showPath);
