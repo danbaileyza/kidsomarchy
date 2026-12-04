@@ -20,7 +20,7 @@ reasoning is in [`REVIEW.md`](REVIEW.md); the design is in
 | Quests | Not started |
 | Packaging, install | `bin/install` builds a release package (tests run during the build) and installs it; not installed on a real machine yet |
 | Kids' browser policy (youtube.com and feeds blocked, or allowlist only) | `kidsctl browser apply` writes it; checked in a real kid account: YouTube blocked, other sites open, the parent unaffected |
-| Adding kids and videos | Edit the settings JSON by hand for now; no playlists, channels or "ask for a video" queue yet |
+| Adding kids and videos | `kidsctl kid add` and `kidsctl video add` (any YouTube link); no playlists, channels or "ask for a video" queue yet |
 | No terminal for kids (`desktop.terminal`, off by default, on per kid) | `sudo kidsctl programs apply` blocks the terminal apps per kid; other ways to run commands aren't covered |
 | Transcripts and flags for parents | `sudo kidsctl transcripts [--flags]`; no notification yet |
 | `yt-dlp` (installed by Omarchy; what lets `mpv` play YouTube links) | `sudo kidsctl programs apply` blocks it per kid (checked in a real kid account), and a pacman hook keeps it blocked after updates. A kid who downloads their own copy gets around it |
@@ -37,22 +37,26 @@ bin/test
 ## Install
 
 ```sh
-bin/install          # builds the package and installs it with pacman (sudo)
+bin/install          # builds, tests and installs the package (asks for your password)
 ```
 
-Then, as the installer prints:
+It shows a progress bar while it builds, then runs `kidsctl setup`, which
+looks at what's already done on this computer and lists only the steps that
+are left, each explained, with the command to run. Run `kidsctl setup` again
+after each step, or any time. The steps, in order:
 
-```sh
-sudo install -Dm644 /usr/share/kidsomarchy/settings.example.json /etc/kidsomarchy/settings.json
-sudoedit /etc/kidsomarchy/settings.json          # your kids' accounts, ages, videos
-sudo install -Dm600 /dev/stdin /etc/credstore/kidsomarchy.anthropic-key   # paste the key, Ctrl+D
-sudo systemctl enable --now kidsd
-sudo kidsctl browser apply && sudo kidsctl programs apply
-```
+- **Add each kid:** `sudo kidsctl kid add jamie --name Jamie --age 7`
+- **Create their accounts:** ordinary accounts, not admins
+- **Turn off automatic login,** so a kid doesn't land in your account
+- **Add your Anthropic API key** for Workshop (Kids TV works without it)
+- **Start the service:** `sudo systemctl enable --now kidsd`
+- **Finish Omarchy's setup** inside each kid's account
+- **Turn on the blocks:** `sudo kidsctl browser apply`, `sudo kidsctl programs apply`
+- **Add videos:** `sudo kidsctl video add <YouTube link> --title "..." [--kid jamie]`
 
 The package installs `kidsd`, `kidsctl`, `kidstv` and `workshop`, the
 service and its `kidsd` account, launcher entries, and a pacman hook that
-re-blocks `yt-dlp` after updates. Kids TV and Workshop are release builds:
+re-applies the blocks after updates. Kids TV and Workshop are release builds:
 no `--dev` switches, and they trust only the `kidsd` account.
 
 ## Parent settings

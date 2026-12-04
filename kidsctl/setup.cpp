@@ -1,0 +1,260 @@
+#include "setup.h"
+
+#include "programs.h"
+#include "settings.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QTextStream>
+
+#include <cerrno>
+#include <grp.h>
+#include <pwd.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+
+QTextStream out(stdout);
+
+struct Step {
+    QString what;         // the step, in a few words
+    QString why;          // what it does and why it matters, in plain words
+    QStringList commands; // lines to run; a line starting with "#" is a note
+};
+
+bool inGroup(const QString &user, const char *group) {
+    const struct group *gr = getgrnam(group);
+    if (!gr) return false;
+    for (char **m = gr->gr_mem; m && *m; ++m)
+        if (user == QString::fromLocal8Bit(*m)) return true;
+    return false;
+}
+
+// The account SDDM logs in automatically, if any.
+QString autologinUser(const QString &root) {
+    QString user;
+    const QDir dir(root + "/etc/sddm.conf.d");
+    QStringList files{root + "/etc/sddm.conf"};
+    for (const auto &f : dir.entryList({"*.conf"}, QDir::Files, QDir::Name)) files << dir.filePath(f);
+    for (const auto &path : files) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) continue;
+        bool inAutologin = false;
+        for (const auto &raw : QString::fromUtf8(file.readAll()).split('\n')) {
+            const auto line = raw.trimmed();
+            if (line.startsWith('[')) inAutologin = line == "[Autologin]";
+            else if (inAutologin && line.startsWith("User=")) user = line.mid(5).trimmed(); // later files win
+        }
+    }
+    return user;
+}
+
+QString autologinFile(const QString &root) {
+    const QDir dir(root + "/etc/sddm.conf.d");
+    for (const auto &f : dir.entryList({"*.conf"}, QDir::Files, QDir::Name)) {
+        QFile file(dir.filePath(f));
+        if (file.open(QIODevice::ReadOnly) && file.readAll().contains("[Autologin]")) return "/etc/sddm.conf.d/" + f;
+    }
+    return {};
+}
+
+QStringList wrap(const QString &text, int width) {
+    QStringList lines;
+    QString line;
+    for (const auto &word : text.split(' ', Qt::SkipEmptyParts)) {
+        if (!line.isEmpty() && line.size() + 1 + word.size() > width) {
+            lines << line;
+            line.clear();
+        }
+        line += (line.isEmpty() ? "" : " ") + word;
+    }
+    if (!line.isEmpty()) lines << line;
+    return lines;
+}
+
+QString systemctl(const QString &verb) {
+    QProcess p;
+    p.start("systemctl", {verb, "kidsd.service"});
+    if (!p.waitForFinished(5000)) return {};
+    return QString::fromUtf8(p.readAllStandardOutput()).trimmed();
+}
+
+} // namespace
+
+int setupCommand(const QString &settingsPath, const ModelCatalog &models, const QString &root) {
+    QList<Step> steps;
+    QStringList notes;
+
+    // 1. Settings and kids.
+    Settings settings;
+    QString error;
+    const bool haveSettings = QFileInfo::exists(settingsPath);
+    if (haveSettings && !settings.load(settingsPath, models, &error))
+        steps << Step{"Fix the settings file",
+                      "Kids Omarchy can't read its settings: " + error + ".",
+                      {"sudoedit " + settingsPath}};
+    const bool settingsOk = haveSettings && error.isEmpty();
+    if (!haveSettings || (settingsOk && settings.kids().isEmpty()))
+        steps << Step{"Tell Kids Omarchy about each kid",
+                      "Give each kid an account name (short, lowercase, no spaces), the name the apps "
+                      "should show, and their age. The age sets how simply Workshop talks to them. "
+                      "Run it once per kid.",
+                      {"sudo kidsctl kid add jamie --name Jamie --age 7",
+                       "sudo kidsctl kid add sam --name Sam --age 9"}};
+
+    // 2. The kids' accounts: present, and not admins.
+    QStringList ready; // kids with a proper account
+    if (settingsOk) {
+        for (const auto &k : settings.kids()) {
+            const struct passwd *pw = getpwnam(k.user.toLocal8Bit().constData());
+            if (!pw) {
+                steps << Step{QStringLiteral("Create %1's account").arg(k.name),
+                              QStringLiteral("%1 logs in to their own account, where the blocks apply. It's an "
+                                             "ordinary account: it can't install software, change the system or "
+                                             "see your files. The second command asks you to choose the password "
+                                             "%1 will type at the login screen.").arg(k.name),
+                              {"sudo useradd -m -U -s /bin/bash " + k.user, "sudo passwd " + k.user}};
+                continue;
+            }
+            if (pw->pw_uid < 1000) {
+                steps << Step{QStringLiteral("Change '%1' in the settings").arg(k.user),
+                              QStringLiteral("'%1' is one of the computer's own system accounts, not a kid's.").arg(k.user),
+                              {"sudoedit " + settingsPath}};
+                continue;
+            }
+            if (inGroup(k.user, "wheel"))
+                steps << Step{QStringLiteral("Take admin rights away from %1").arg(k.name),
+                              QStringLiteral("%1's account is an admin, so it could undo every block.").arg(k.name),
+                              {"sudo gpasswd -d " + k.user + " wheel"}};
+            ready << k.user;
+        }
+    }
+
+    // 3. Automatic login would drop kids into the parent's session.
+    const auto autologin = autologinUser(root);
+    if (!autologin.isEmpty() && !ready.contains(autologin)) {
+        const auto file = autologinFile(root);
+        steps << Step{"Turn off automatic login",
+                      QStringLiteral("The laptop opens %1's account by itself when it starts, so a kid would end up "
+                                     "in yours. With this off, the login screen asks who's using it, and you'll "
+                                     "type your own password too: make sure it's one the kids don't know. To undo "
+                                     "it, move the file back.").arg(autologin),
+                      {file.isEmpty() ? "# remove the [Autologin] section from the login screen's settings"
+                                      : "sudo mv " + file + " " + file + ".off"}};
+    }
+
+    // 4. The API key for Workshop. /etc/credstore is root-only, so this can
+    // only be seen with sudo.
+    const auto key = root + "/etc/credstore/kidsomarchy.anthropic-key";
+    struct stat st {};
+    const bool keyVisible = ::stat(key.toLocal8Bit().constData(), &st) == 0;
+    const bool cantLook = !keyVisible && errno == EACCES;
+    if (!keyVisible)
+        steps << Step{cantLook ? "Add your Anthropic API key for Workshop (skip this if you already have)"
+                               : "Add your Anthropic API key for Workshop",
+                      "Workshop builds things with Claude, through your Anthropic account. The key is stored "
+                      "so that only the Kids Omarchy service can read it; the kids never see it. Spending is "
+                      "capped per kid per day ($1 unless you change it). Run the command, paste the key, "
+                      "press Enter, then Ctrl+D. Without a key, Kids TV still works.",
+                      {"sudo install -Dm600 /dev/stdin /etc/credstore/kidsomarchy.anthropic-key"}};
+
+    // 5. The service.
+    const auto enabled = systemctl("is-enabled");
+    const auto active = systemctl("is-active");
+    if (enabled != "enabled" || active != "active")
+        steps << Step{"Start the Kids Omarchy service",
+                      "It runs in the background, now and every time the laptop starts. It gives Kids TV the "
+                      "videos you've picked, talks to Claude for Workshop, and keeps track of each kid's "
+                      "spending and chats.",
+                      {"sudo systemctl enable --now kidsd"}};
+    else if (!keyVisible && !cantLook)
+        notes << "After adding the key, restart the service so it picks it up: sudo systemctl restart kidsd";
+
+    // 6. The blocks, once the kids have accounts.
+    if (!ready.isEmpty()) {
+        QStringList noPolicy;
+        for (const auto &user : ready)
+            if (!QFileInfo::exists(root + "/etc/chromium/policies/managed/kidsomarchy-" + user + ".json")) noPolicy << user;
+        if (!noPolicy.isEmpty())
+            steps << Step{"Turn on the browser block",
+                          "In the kids' accounts, Chromium won't open YouTube, YouTube look-alike sites or "
+                          "social media feeds, and uses SafeSearch and family-safe DNS. Your own browser "
+                          "isn't affected.",
+                          {"sudo kidsctl browser apply"}};
+
+        // Omarchy finishes a new account's setup from inside it, so this
+        // comes before the terminal is blocked. Kids' homes are private, so
+        // without sudo we can't tell whether it's done.
+        QStringList unfinished;
+        bool unsure = false;
+        for (const auto &user : ready) {
+            const auto home = QString::fromLocal8Bit(getpwnam(user.toLocal8Bit().constData())->pw_dir);
+            const auto marker = root + home + "/.local/state/omarchy/done/finalize-user";
+            struct stat ms {};
+            if (::stat(marker.toLocal8Bit().constData(), &ms) == 0) continue;
+            if (errno == EACCES) unsure = true;
+            unfinished << user;
+        }
+        QStringList open;
+        for (const auto &user : ready) {
+            const uid_t uid = getpwnam(user.toLocal8Bit().constData())->pw_uid;
+            const bool terminal = settings.desktopFor(user).terminal;
+            for (const auto &program : kDownloaders + (terminal ? QStringList{} : kTerminals)) {
+                const auto path = root + program;
+                if (!QFileInfo::exists(path)) continue;
+                QString e;
+                if (!deniedUsers(path, &e).contains(uid)) {
+                    open << user;
+                    break;
+                }
+            }
+        }
+        if (!unfinished.isEmpty() && !open.isEmpty())
+            steps << Step{unsure ? "Finish Omarchy's setup in each kid's account (skip any you've done)"
+                                 : "Finish Omarchy's setup in each kid's account",
+                          "New accounts need one last Omarchy step that has to run inside the account. Log in "
+                          "as each kid (" + unfinished.join(", ") + "), press Super+Enter to open a terminal, "
+                          "run the command, then log out. Do this before the next step, which closes the "
+                          "terminal for them.",
+                          {"omarchy finalize user"}};
+        if (!open.isEmpty())
+            steps << Step{"Block YouTube downloads and the terminal",
+                          "The kids' accounts can't run yt-dlp, which would play any YouTube video from a "
+                          "terminal, or open a terminal at all (you can allow one per kid later: kidsctl set "
+                          "desktop.terminal true --kid NAME). Nothing changes for your account. System updates "
+                          "put this back by themselves.",
+                          {"sudo kidsctl programs apply"}};
+
+        if (settings.videosFor(ready.first()).isEmpty() && settings.json().value("tv").toObject().value("videos").toArray().isEmpty())
+            steps << Step{"Put some videos on the Kids TV shelf",
+                          "Kids TV only plays videos you add. Paste a YouTube link and give it a title. Add "
+                          "--kid NAME to show a video to one kid only. Add as many as you like, any time.",
+                          {"sudo kidsctl video add 'https://www.youtube.com/watch?v=aqz-KE-bpKQ' --title 'Big Buck Bunny'"}};
+    }
+
+    if (steps.isEmpty()) {
+        out << "Kids Omarchy is set up.\n";
+    } else {
+        out << "Still to do (" << steps.size() << (steps.size() == 1 ? " step" : " steps") << "):\n";
+        for (int i = 0; i < steps.size(); ++i) {
+            out << "\n  " << i + 1 << ". " << steps[i].what << "\n";
+            for (const auto &line : wrap(steps[i].why, 70)) out << "     " << line << "\n";
+            out << "\n";
+            for (const auto &c : steps[i].commands) out << "       " << c << "\n";
+        }
+        out << "\nRun kidsctl setup again any time: it shows what's left.\n";
+    }
+    for (const auto &n : notes) {
+        const auto lines = wrap("Note: " + n, 74);
+        out << "\n";
+        for (const auto &line : lines) out << "  " << line << "\n";
+    }
+    out.flush();
+    return 0;
+}

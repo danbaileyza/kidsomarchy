@@ -1,39 +1,57 @@
 #!/bin/bash
 # Build the release package and install it, quietly. The full build output
-# goes to pkgbuild/build.log, and is shown only if something fails.
+# goes to pkgbuild/build.log, and is shown only if something fails. When it's
+# done, `kidsctl setup` lists what's left to set up on this computer.
 set -uo pipefail
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$ROOT/pkgbuild"
 LOG="$ROOT/pkgbuild/build.log"
-: > "$LOG"
 
-bold=; dim=; off=
-if [ -t 1 ]; then bold=$(tput bold 2>/dev/null || true); dim=$(tput dim 2>/dev/null || true); off=$(tput sgr0 2>/dev/null || true); fi
+bold=; dim=; off=; tty=0
+if [ -t 1 ]; then
+  tty=1
+  bold=$(tput bold 2>/dev/null || true); dim=$(tput dim 2>/dev/null || true); off=$(tput sgr0 2>/dev/null || true)
+fi
 step() { printf '%s==>%s %s\n' "$bold" "$off" "$1"; }
 fail() {
+  [ $tty = 1 ] && printf '\r\033[K'
   printf '\n%sThat failed.%s The end of the log (%s):\n\n' "$bold" "$off" "$LOG"
   tail -n 30 "$LOG"
   exit 1
 }
 
-step "Building and testing (a minute or two)..."
+# How many build steps to expect: what the last build took, or a guess.
+total=$(grep -c -E '^(compiling|linking)' "$LOG" 2>/dev/null || true)
+[ "${total:-0}" -gt 0 ] || total=55
+: > "$LOG"
+
+step "Building and testing..."
 start=$SECONDS
-makepkg -f --noconfirm >>"$LOG" 2>&1 || fail
+makepkg -f --noconfirm >>"$LOG" 2>&1 &
+pid=$!
+if [ $tty = 1 ]; then
+  spin='|/-\'; i=0; width=24
+  while kill -0 "$pid" 2>/dev/null; do
+    done_steps=$(grep -c -E '^(compiling|linking)' "$LOG" 2>/dev/null || true)
+    if grep -q '^==> Starting package()' "$LOG"; then stage="Packaging"; pct=100
+    elif grep -q '^==> Starting check()' "$LOG"; then stage="Testing $(grep -c '^Totals:' "$LOG")/4"; pct=100
+    else
+      stage="Compiling"; pct=$(( done_steps * 100 / total )); [ $pct -gt 99 ] && pct=99
+    fi
+    filled=$(( pct * width / 100 ))
+    bar=$(printf '%*s' "$filled" '' | tr ' ' '#')$(printf '%*s' $(( width - filled )) '' | tr ' ' '.')
+    printf '\r\033[K    %s [%s] %3d%%  %-11s %s%ss%s' "${spin:i++%4:1}" "$bar" "$pct" "$stage" "$dim" "$((SECONDS - start))" "$off"
+    sleep 0.2
+  done
+  printf '\r\033[K'
+fi
+wait "$pid" || fail
 tests=$(grep -E '^Totals:' "$LOG" | awk '{p += $2; f += $4} END {printf "%d passed, %d failed", p, f}')
 printf '    built in %ss, tests: %s\n' "$((SECONDS - start))" "$tests"
 
 pkg=$(makepkg --packagelist | head -n 1)
 step "Installing (asks for your password)..."
 sudo pacman -U --noconfirm "$pkg" >>"$LOG" 2>&1 || fail
-printf '    installed %s\n' "$(pacman -Q kidsomarchy)"
+printf '    installed %s\n\n' "$(pacman -Q kidsomarchy)"
 
-cat <<MSG
-
-${bold}Next steps${off} ${dim}(once each kid has their own account, not an admin)${off}
-  1. sudo install -Dm644 /usr/share/kidsomarchy/settings.example.json /etc/kidsomarchy/settings.json
-     sudoedit /etc/kidsomarchy/settings.json        ${dim}# kids' accounts, ages, videos${off}
-  2. sudo install -Dm600 /dev/stdin /etc/credstore/kidsomarchy.anthropic-key
-     ${dim}# paste your Anthropic key, then Ctrl+D${off}
-  3. sudo systemctl enable --now kidsd
-  4. sudo kidsctl browser apply && sudo kidsctl programs apply
-MSG
+kidsctl setup

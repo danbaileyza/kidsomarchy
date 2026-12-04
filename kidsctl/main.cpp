@@ -13,6 +13,7 @@
 
 #include "browser.h"
 #include "programs.h"
+#include "setup.h"
 #include "models.h"
 #include "settings.h"
 
@@ -25,7 +26,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QRegularExpression>
 #include <QTextStream>
+#include <QUrl>
+#include <QUrlQuery>
 
 namespace {
 
@@ -35,6 +39,46 @@ QTextStream err(stderr);
 int fail(const QString &message) {
     err << "kidsctl: " << message << Qt::endl;
     return 1;
+}
+
+// The 11-character id from a YouTube link (watch?v=, youtu.be/, shorts/,
+// embed/) or a bare id; empty if there isn't one.
+QString videoId(const QString &text) {
+    static const QRegularExpression bare(QStringLiteral("\\A[A-Za-z0-9_-]{11}\\z"));
+    const auto t = text.trimmed();
+    if (bare.match(t).hasMatch()) return t;
+    const QUrl url(t);
+    const auto host = url.host().toLower();
+    QString id;
+    if (host == "youtu.be") id = url.path().mid(1);
+    else if (host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtube-nocookie.com"
+             || host.endsWith(".youtube-nocookie.com")) {
+        id = QUrlQuery(url).queryItemValue("v");
+        if (id.isEmpty()) {
+            const auto parts = url.path().split('/', Qt::SkipEmptyParts);
+            if (parts.size() >= 2 && (parts[0] == "shorts" || parts[0] == "embed" || parts[0] == "live")) id = parts[1];
+        }
+    }
+    return bare.match(id).hasMatch() ? id : QString();
+}
+
+bool saveSettings(const QString &path, const QJsonObject &root, QString *error) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QSaveFile save(path);
+    if (!save.open(QIODevice::WriteOnly)) {
+        *error = "cannot write " + path + " (try sudo)";
+        return false;
+    }
+    save.write(QJsonDocument(root).toJson());
+    if (!save.commit()) {
+        *error = "could not save " + path;
+        return false;
+    }
+    // The daemon runs as its own user and must read this; it holds no
+    // secrets (the API key is a separate credential), so 0644.
+    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup
+                                    | QFileDevice::ReadOther);
+    return true;
 }
 
 // Values come in as text; settings keys know their own type.
@@ -82,9 +126,12 @@ int main(int argc, char *argv[]) {
     QCommandLineOption programRoot("program-root", "programs: look for the programs under this folder (for testing).", "dir");
     QCommandLineOption stateDir("state", "kidsd state directory.", "dir", "/var/lib/kidsomarchy");
     QCommandLineOption days("days", "transcripts: how many days back (default 1, today).", "n", "1");
+    QCommandLineOption kidName("name", "kid add: the name shown in the apps.", "name");
+    QCommandLineOption videoTitle("title", "video add: the title shown on the Kids TV shelf.", "text");
+    QCommandLineOption kidAge("age", "kid add: the kid's age (3 to 17).", "years");
     QCommandLineOption flagsOnly("flags", "transcripts: only what Workshop flagged for a grown-up, and refusals.");
-    cli.addOptions({kid, settingsPath, modelsPath, browserData, policyDir, dryRun, programRoot, stateDir, days, flagsOnly});
-    cli.addPositionalArgument("command", "models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | transcripts");
+    cli.addOptions({kid, kidName, kidAge, videoTitle, settingsPath, modelsPath, browserData, policyDir, dryRun, programRoot, stateDir, days, flagsOnly});
+    cli.addPositionalArgument("command", "setup | kid add USER --name NAME --age N | video add LINK --title TEXT [--kid USER] | models | show | set KEY VALUE | browser groups|render|apply|status | programs status|apply | transcripts");
     cli.process(app);
 
     const auto args = cli.positionalArguments();
@@ -124,6 +171,61 @@ int main(int argc, char *argv[]) {
             }
         }
         if (cli.isSet(flagsOnly) && flagged == 0) out << "Nothing flagged.\n";
+        return 0;
+    }
+
+    if (args[0] == "setup") return setupCommand(cli.value(settingsPath), models);
+
+    if (args[0] == "kid") {
+        if (args.value(1) != "add" || args.size() != 3 || !cli.isSet(kidAge))
+            return fail("usage: sudo kidsctl kid add USER --name NAME --age N");
+        const auto user = args[2];
+        // Start a settings file the first time, with every default: Workshop
+        // on, no terminal, and an empty video shelf.
+        QJsonObject root{{"kids", QJsonArray{}}, {"workshop", QJsonObject{{"enabled", true}}},
+                         {"desktop", QJsonObject{{"terminal", false}}}, {"tv", QJsonObject{{"videos", QJsonArray{}}}}};
+        QFile existing(cli.value(settingsPath));
+        if (existing.exists()) {
+            if (!existing.open(QIODevice::ReadOnly)) return fail("cannot read " + existing.fileName() + " (try sudo)");
+            root = QJsonDocument::fromJson(existing.readAll()).object();
+        }
+        auto kids = root.value("kids").toArray();
+        for (const auto &k : kids)
+            if (k.toObject().value("user").toString() == user) return fail(user + " is already in the settings");
+        kids.append(QJsonObject{{"user", user}, {"name", cli.value(kidName).isEmpty() ? user : cli.value(kidName)},
+                                {"age", cli.value(kidAge).toInt()}});
+        root.insert("kids", kids);
+        Settings next;
+        if (!next.loadJson(root, models, &error)) return fail(error);
+        if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);
+        out << "Added " << next.kid(user)->name << " (" << user << ", " << next.kid(user)->age << ").\n"
+            << "Next: kidsctl setup\n";
+        return 0;
+    }
+
+    if (args[0] == "video") {
+        if (args.value(1) != "add" || args.size() != 3 || cli.value(videoTitle).trimmed().isEmpty())
+            return fail("usage: sudo kidsctl video add LINK --title TEXT [--kid USER]");
+        const auto id = videoId(args[2]);
+        if (id.isEmpty()) return fail("'" + args[2] + "' isn't a YouTube video link or id");
+        QFile existing(cli.value(settingsPath));
+        if (!existing.open(QIODevice::ReadOnly))
+            return fail("cannot read " + existing.fileName() + " (add a kid first: sudo kidsctl kid add)");
+        auto root = QJsonDocument::fromJson(existing.readAll()).object();
+        auto tv = root.value("tv").toObject();
+        auto videos = tv.value("videos").toArray();
+        for (const auto &v : videos)
+            if (v.toObject().value("id").toString() == id) return fail("that video is already on the shelf");
+        videos.append(QJsonObject{{"id", id}, {"title", cli.value(videoTitle).trimmed()},
+                                  {"kids", cli.isSet(kid) ? QJsonArray{cli.value(kid)} : QJsonArray{"*"}}});
+        tv.insert("videos", videos);
+        root.insert("tv", tv);
+        Settings next;
+        if (!next.loadJson(root, models, &error)) return fail(error);
+        if (cli.isSet(kid) && !next.kid(cli.value(kid))) return fail("no kid named '" + cli.value(kid) + "'");
+        if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);
+        out << "Added \"" << cli.value(videoTitle).trimmed() << "\" for "
+            << (cli.isSet(kid) ? cli.value(kid) : QStringLiteral("every kid")) << ".\n";
         return 0;
     }
 
@@ -213,14 +315,7 @@ int main(int argc, char *argv[]) {
         for (const auto &k : next.kids())
             if (browser.render(next.browserFor(k.user), &error).isEmpty()) return fail(error);
 
-        QSaveFile save(cli.value(settingsPath));
-        if (!save.open(QIODevice::WriteOnly)) return fail("cannot write " + save.fileName() + " (try sudo)");
-        save.write(QJsonDocument(root).toJson());
-        if (!save.commit()) return fail("could not save " + save.fileName());
-        // The daemon runs as its own user and must read this; it holds no
-        // secrets (the API key is a separate credential), so 0644.
-        QFile::setPermissions(save.fileName(), QFileDevice::ReadOwner | QFileDevice::WriteOwner
-                                                   | QFileDevice::ReadGroup | QFileDevice::ReadOther);
+        if (!saveSettings(cli.value(settingsPath), root, &error)) return fail(error);
         out << path << " = " << args[2] << (cli.isSet(kid) ? " for " + cli.value(kid) : QString()) << "\n";
         return 0;
     }
