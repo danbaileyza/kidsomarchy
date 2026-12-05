@@ -147,19 +147,21 @@ int main(int argc, char *argv[]) {
             for (auto it = now.cbegin(); !changed && it != now.cend(); ++it)
                 changed = !known.contains(it.key()) || known[it.key()].dailyMinutes != it->dailyMinutes ||
                           known[it.key()].weekendMinutes != it->weekendMinutes;
-            // Tried again each check until it's written, so a full disk
-            // doesn't leave old limits (or none) for after a restart.
-            if (changed || !saved) {
-                saved = saveLimits(limitsPath, now);
-                if (!saved && !saveWarned)
-                    qWarning().noquote() << "kidstime: can't save" << limitsPath << "; trying again each check";
-                saveWarned = !saved;
-            }
+            if (changed) saved = false;
             known = now;
             lastError.clear();
         } else if (error != lastError) {
             qCritical().noquote() << "kidstime: settings don't load, so the last limits that did stay in force:" << error;
             lastError = error;
+        }
+        // Tried again each check until it's written (even while settings
+        // don't load), so a full disk doesn't leave old limits, or none, for
+        // after a restart.
+        if (!saved) {
+            saved = saveLimits(limitsPath, known);
+            if (!saved && !saveWarned)
+                qWarning().noquote() << "kidstime: can't save" << limitsPath << "; trying again each check";
+            saveWarned = !saved;
         }
         const auto today = QDate::currentDate();
         QStringList kids;

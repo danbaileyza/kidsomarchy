@@ -691,14 +691,14 @@ private slots:
         QCOMPARE(loggedOut, QStringList{"jamie"});
         // Review finding: logging in again that day gave another minute,
         // as often as she liked. Now she's logged out at once, without
-        // another "time's up", and again a minute later if still there.
+        // another "time's up". agy's finding: being logged out only once a
+        // minute let a quick login in between stay for most of one; now
+        // it's at every check.
         run(30, {});
         said.clear();
         loggedOut.clear();
         run(30, onScreen);
         QVERIFY(said.isEmpty());
-        QCOMPARE(loggedOut, QStringList{"jamie"});
-        run(30, onScreen);
         QCOMPARE(loggedOut, QStringList{"jamie"});
         run(30, onScreen);
         QCOMPARE(loggedOut, (QStringList{"jamie", "jamie"}));
@@ -760,6 +760,33 @@ private slots:
         QVERIFY(loggedOut.isEmpty());
         keeper3.tick(t3.addSecs(60), onScreen, one);
         QCOMPARE(loggedOut, QStringList{"jamie"});
+        QVERIFY(reloaded.sentHome("jamie"));
+        QVERIFY(!reloaded.sentHomeAt("jamie").isValid()); // the minute is over, in the file too
+        // agy's finding: leaving during the minute, then a kidstime restart,
+        // gave the rest of the minute back. Leaving now ends it in the file.
+        TimeLedger left(dir.filePath("early4.json"));
+        QVERIFY(left.load(today));
+        left.setSentHome("jamie", t3);
+        left.addSeconds("jamie", 60);
+        Timekeeper keeper4(&left, {[&](const QString &, const QString &, const QString &) {},
+                                   [&](const QString &u) { loggedOut << u; }});
+        keeper4.tick(t3.addSecs(10), {}, one);
+        QVERIFY(!left.sentHomeAt("jamie").isValid());
+        // A clock stepping back during the minute starts it again from then,
+        // instead of logging her out at once.
+        TimeLedger stepped(dir.filePath("early5.json"));
+        QVERIFY(stepped.load(today));
+        stepped.setSentHome("jamie", t3);
+        stepped.addSeconds("jamie", 60);
+        Timekeeper keeper5(&stepped, {[&](const QString &, const QString &, const QString &) {},
+                                      [&](const QString &u) { loggedOut << u; }});
+        loggedOut.clear();
+        keeper5.tick(t3.addSecs(-600), onScreen, one);
+        QVERIFY(loggedOut.isEmpty());
+        keeper5.tick(t3.addSecs(-570), onScreen, one);
+        QVERIFY(loggedOut.isEmpty());
+        keeper5.tick(t3.addSecs(-540), onScreen, one);
+        QCOMPARE(loggedOut, QStringList{"jamie"});
         // An older file only said true: the minute counts as over.
         QFile old(dir.filePath("early3.json"));
         QVERIFY(old.open(QIODevice::WriteOnly));
@@ -816,17 +843,27 @@ private slots:
         // could hold the lock and stop the counting. It's root's alone now,
         // even one an older version left open to everyone.
         const auto noOne = QFileDevice::Permissions{};
-        QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), noOne);
-        QVERIFY(QFile::setPermissions(path + ".lock", QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther));
-        // Code review finding: a kid who opened and locked that old file
-        // still held it after its mode changed. It's replaced now, so their
-        // lock holds nothing.
+        QCOMPARE(QFileInfo(path + ".root-lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), noOne);
+        // Code review finding: a kid who opened and locked the old 0644
+        // "usage.json.lock" still held it after its mode changed. The lock
+        // has a new name now, and the old file goes.
+        QFile oldLock(path + ".lock");
+        QVERIFY(oldLock.open(QIODevice::WriteOnly));
+        oldLock.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther);
+        oldLock.close();
         const int kidFd = ::open(QFile::encodeName(path + ".lock").constData(), O_RDONLY | O_CLOEXEC);
         QVERIFY(kidFd >= 0);
         QCOMPARE(::flock(kidFd, LOCK_EX | LOCK_NB), 0);
         QVERIFY(service.update([&] {}, today));
-        QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), noOne);
+        QVERIFY(!QFile::exists(path + ".lock"));
         ::close(kidFd);
+        // agy's finding: replacing a bad lock file raced with the other
+        // writer. It's never replaced now: one that isn't 0600 is refused.
+        QVERIFY(QFile::setPermissions(path + ".root-lock", QFile::ReadOwner | QFile::WriteOwner | QFile::ReadOther));
+        QString lockError;
+        QVERIFY(!service.update([&] {}, today, &lockError));
+        QVERIFY(lockError.contains("root-lock"));
+        QVERIFY(QFile::setPermissions(path + ".root-lock", QFile::ReadOwner | QFile::WriteOwner));
         // Review finding: a damaged file became a fresh day. Now it's an
         // error, nothing changes, and nothing is written over it.
         QFile f(path);

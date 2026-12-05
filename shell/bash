@@ -8,19 +8,33 @@
 # text login on Ctrl+Alt+F3, is refused. (-p: never read $BASH_ENV first.)
 args=("$@")
 run=no
+refuse=no
 while [ $# -gt 0 ]; do
   case $1 in
-    --) shift; [ $# -gt 0 ] && run=yes; break ;;
-    --rcfile|--init-file|-o|+o|-O|+O) shift ;;     # these take a value
+    --|-|+) shift; [ $# -gt 0 ] && run=yes; break ;;  # the end of the options
+    --rcfile|--init-file) shift ;;                    # these take a value
     --*) ;;
-    [-+]*i*|-*s*) run=no; break ;;                    # asks for an interactive shell, or reads stdin
-    [-+]*[oO]) shift ;;                               # a group ending in o or O: the value follows
-    -*c*) run=yes ;;
-    [-+]*) ;;
+    [-+]?*)
+      # A group of short options, read letter by letter as bash does: every
+      # o or O takes the next word as its value.
+      sign=${1:0:1} letters=${1:1} values=0
+      while [ -n "$letters" ]; do
+        case ${letters:0:1} in
+          i) refuse=yes ;;                            # an interactive shell
+          s) [ "$sign" = - ] && refuse=yes ;;         # commands from the keyboard
+          c) [ "$sign" = - ] && run=yes ;;
+          o|O) values=$((values + 1)) ;;
+        esac
+        letters=${letters:1}
+      done
+      [ "$refuse" = yes ] && break
+      while [ "$values" -gt 0 ] && [ $# -gt 1 ]; do shift; values=$((values - 1)); done
+      ;;
     *) run=yes; break ;;                              # a script
   esac
   shift
 done
+[ "$refuse" = yes ] && run=no
 
 if [ "$run" = yes ]; then
   exec /usr/bin/bash "${args[@]}"

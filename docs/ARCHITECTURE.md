@@ -634,9 +634,9 @@ kids can't read, and symlinked programs are blocked where they lead.
 A code review of the seventh review's fixes found:
 
 - A kid who had opened and locked the old 0644 `usage.json.lock` kept that
-  lock after its mode was changed, and could still stop the counting. A lock
-  file that isn't root's own 0600 is now replaced, so the old lock holds
-  nothing.
+  lock after its mode was changed, and could still stop the counting. The
+  lock is now `usage.json.root-lock`, made 0600 by root in a folder only root
+  can write to; the old file is removed, so a lock on it holds nothing.
 - `browser apply` blocked extensions, and the update hook runs it, but kids
   set up earlier still had Omarchy's `--load-extension` line until the parent
   ran `desktop apply`: an error box for each extension after every upgrade.
@@ -657,6 +657,31 @@ A code review of the seventh review's fixes found:
 - The kid shell let `-eo vi` (an option group ending in `o`) and `-s` start an
   interactive bash. Both are refused.
 - A failed write of `limits.json` wasn't retried; it is now, each check.
+
+agy then reviewed those fixes and found:
+
+- Replacing a bad lock file raced with the other writer (two processes could
+  each lock a different file). Hence the new name above: nothing replaces it,
+  and one that isn't a 0600 file of root's is refused.
+- The kid shell checked only the last letter of an option group, and skipped
+  one value however many `o`s there were (`-oe vi`, `-oo vi emacs`). It now
+  reads each letter as bash does. A bare `-` (bash's end of options, then
+  the keyboard) is refused too.
+- Firefox, LibreWolf and Floorp's `*-bin` programs, and Zen under
+  `/opt/zen-browser`, are blocked too.
+- `browser apply` removing the extension line, as the kid, could be made to
+  fail or fill the disk by the kid (a huge file, a read-only folder). It now
+  skips links and files over 64 KiB, gives sed 10 seconds, and a failure is
+  only a warning: the browser rules apply either way. `kidsctl setup` reads
+  that file without following links, and no more than 64 KiB of it.
+- After a logout, a kid logging in again before the next check stayed for
+  most of a minute; now anyone still or again there after the minute is
+  logged out at every check. Leaving during the minute ends it in the file
+  too, so a restart doesn't give the rest back, and a clock stepping back
+  starts the minute again rather than ending it at once.
+- `removeAdminCommand` read wheel's members after a second `getgrnam` had
+  reused the buffer.
+- `limits.json` is retried even while the settings don't load.
 
 ## Running it in development
 

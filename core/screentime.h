@@ -103,8 +103,8 @@ private:
     Actions m_actions;
     QDateTime m_last;
     QHash<QString, qint64> m_lastRemaining;  // to warn once per threshold
-    // When this session's minute started. Invalid: the kid left after "time's
-    // up", so a new session goes at once. Missing (kidstime just started):
-    // the ledger's time is used.
+    // When this session's minute started. Invalid: the minute is over (the
+    // kid left, or was logged out), so any session goes at once. Missing
+    // (kidstime just started): the ledger's time is used.
     QHash<QString, QDateTime> m_timeUpAt;
 };

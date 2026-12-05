@@ -18,6 +18,7 @@
 #include <QTextStream>
 
 #include <cerrno>
+#include <fcntl.h>
 #include <grp.h>
 #include <pwd.h>
 #include <sys/stat.h>
@@ -32,6 +33,22 @@ struct Step {
     QString why;          // what it does and why it matters, in plain words
     QStringList commands; // lines to run; a line starting with "#" is a note
 };
+
+// A small file in a kid's home, read as root: never through a link, never a
+// device or a pipe, and no more than 64 KiB. Empty if it isn't one.
+QByteArray readKidFile(const QString &path) {
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return {};
+    struct stat st {};
+    QByteArray data;
+    if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        data.resize(64 * 1024);
+        const ssize_t n = ::read(fd, data.data(), data.size());
+        data.resize(n > 0 ? int(n) : 0);
+    }
+    ::close(fd);
+    return data;
+}
 
 bool inGroup(const QString &user, const char *group) {
     const struct group *gr = getgrnam(group);
@@ -50,11 +67,13 @@ QString removeAdminCommand(const QString &user) {
     const struct group *wheel = getgrnam("wheel");
     const struct passwd *pw = getpwnam(user.toLocal8Bit().constData());
     if (!wheel || !pw || pw->pw_gid != wheel->gr_gid) return "sudo gpasswd -d " + user + " wheel";
+    // Read wheel's members before the next getgrnam, which reuses its buffer.
+    bool member = false;
+    for (char **m = wheel->gr_mem; m && *m && !member; ++m) member = user == QString::fromLocal8Bit(*m);
     QStringList steps;
     if (!getgrnam(user.toLocal8Bit().constData())) steps << "sudo groupadd " + user;
     steps << "sudo usermod -g " + user + " " + user;
-    for (char **m = wheel->gr_mem; m && *m; ++m)
-        if (user == QString::fromLocal8Bit(*m)) steps << "sudo gpasswd -d " + user + " wheel";
+    if (member) steps << "sudo gpasswd -d " + user + " wheel";
     return steps.join(" && ");
 }
 
@@ -323,10 +342,10 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                 // still be there; with developer tools off now, it would
                 // bring back the "Failed to load extension" boxes.
                 else {
-                    QFile flags(root + home + "/.config/chromium-flags.conf");
                     static const QRegularExpression line(QString::fromLatin1(kExtensionFlagLine),
                                                          QRegularExpression::MultilineOption);
-                    if (flags.open(QIODevice::ReadOnly) && line.match(QString::fromLocal8Bit(flags.readAll())).hasMatch())
+                    if (line.match(QString::fromLocal8Bit(readKidFile(root + home + "/.config/chromium-flags.conf")))
+                            .hasMatch())
                         noisy << user;
                 }
             }

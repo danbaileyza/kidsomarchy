@@ -110,12 +110,15 @@ bool dropExtensionFlags(const QString &user, QString *error) {
         return false;
     }
     const auto home = QString::fromLocal8Bit(pw->pw_dir);
-    // Only rewritten when there's something to take out.
+    // Only rewritten when there's something to take out, and only an
+    // ordinary file of a sensible size: it's the kid's, so it could be made
+    // huge, or a link to a dotfiles folder that sed -i would replace.
     static const char *script = R"SH(
 f="$HOME/.config/chromium-flags.conf"
-[ -f "$f" ] || exit 0
+[ -f "$f" ] && [ ! -L "$f" ] || exit 0
+[ "$(stat -c %s -- "$f")" -le 65536 ] || exit 0
 grep -q -- "$1" "$f" || exit 0
-sed -i "/$1/d" "$f"
+exec timeout -k 2 10 sed -i "/$1/d" "$f"
 )SH";
     QProcess run;
     run.setWorkingDirectory(QFileInfo::exists(home) ? home : QStringLiteral("/"));
@@ -208,10 +211,10 @@ int browserCommand(const QStringList &args, const Settings &settings, const Brow
             // case would get an error box for each one Omarchy's Chromium
             // flags still load. Run by the update hook, so it's done on
             // upgrade, not only when the parent next runs desktop apply.
-            if (asRoot && policyDir.isEmpty() && !dryRun && !dropExtensionFlags(user, &error)) {
-                err << "kidsctl: " << user << ": " << error << Qt::endl;
-                ++failures;
-            }
+            // Only a warning if it fails: the file is the kid's, the block
+            // holds either way, and the boxes are only a nuisance.
+            if (asRoot && policyDir.isEmpty() && !dryRun && !dropExtensionFlags(user, &error))
+                err << "kidsctl: " << user << ": " << error << " (the browser rules still apply)" << Qt::endl;
         }
         // Remove files for kids no longer in the settings.
         for (const auto &dir : dirs) {

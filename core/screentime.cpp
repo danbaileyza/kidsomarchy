@@ -85,20 +85,24 @@ bool TimeLedger::load(const QDate &today, QString *error) {
 bool TimeLedger::update(const std::function<void()> &change, const QDate &today, QString *error) {
     // An exclusive lock on a file beside the ledger, held from reading to
     // replacing it. Readers (Kids Home) don't need it: the replace is atomic.
-    const auto lockPath = (m_path + ".lock").toLocal8Bit();
     // Root's alone: on Linux anyone who can open a file can flock it, and a
-    // kid holding this lock would stop the counting. An older install made it
-    // 0644, and a kid may still have that file open and locked, so changing
-    // its mode isn't enough: it's replaced, and the old lock holds nothing.
-    int fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
-    struct stat st;
-    if (fd >= 0 && (::fstat(fd, &st) != 0 || (st.st_mode & 07777) != 0600 || st.st_uid != ::geteuid())) {
-        ::close(fd);
-        ::unlink(lockPath.constData());
-        fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    }
+    // kid holding this lock would stop the counting. An older install used
+    // "usage.json.lock", made 0644, and a kid may still hold it open and
+    // locked; so this is a new name, made 0600 by root in a folder only root
+    // can write to, and never replaced (replacing races with the other
+    // writer). The old file is removed; locks on it count for nothing.
+    ::unlink((m_path + ".lock").toLocal8Bit().constData());
+    const auto lockPath = (m_path + ".root-lock").toLocal8Bit();
+    const int fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK, 0600);
     if (fd < 0) {
         if (error) *error = QStringLiteral("can't lock %1 (try sudo)").arg(m_path);
+        return false;
+    }
+    struct stat st;
+    if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_mode & 07777) != 0600 || st.st_uid != ::geteuid()) {
+        ::close(fd);
+        if (error)
+            *error = QStringLiteral("%1.root-lock isn't a 0600 file of this account's; remove it").arg(m_path);
         return false;
     }
     // Never wait forever: whoever holds it only reads and writes a small file.
@@ -169,9 +173,14 @@ void Timekeeper::tick(const QDateTime &now, const QList<KidSession> &sessions, c
         }
         if (onScreen) m_ledger->addSeconds(user, elapsed);
         if (!loggedIn) {
-            // Gone after "time's up": coming back doesn't finish the minute.
-            if (m_ledger->sentHome(user)) m_timeUpAt.insert(user, QDateTime());
-            else m_timeUpAt.remove(user);
+            // Gone after "time's up": coming back doesn't finish the minute,
+            // even after a kidstime restart (so it's in the file too).
+            if (m_ledger->sentHome(user)) {
+                m_timeUpAt.insert(user, QDateTime());
+                m_ledger->setSentHome(user, QDateTime());
+            } else {
+                m_timeUpAt.remove(user);
+            }
             m_lastRemaining.remove(user);
             continue;
         }
@@ -200,12 +209,20 @@ void Timekeeper::tick(const QDateTime &now, const QList<KidSession> &sessions, c
         if (m_ledger->sentHome(user)) {
             // Already told today. This session gets the rest of its minute
             // (after a kidstime restart too); a new one (logged in again)
-            // goes at once. Again every minute if still here.
+            // goes at once. After a logout, anyone still or again here is
+            // logged out at every check.
             const auto since = m_timeUpAt.contains(user) ? m_timeUpAt.value(user) : m_ledger->sentHomeAt(user);
-            const qint64 waited = since.isValid() ? since.secsTo(now) : -1;
-            if (waited < 0 || waited >= graceSeconds) {
-                m_actions.logOut(user);
+            if (since.isValid() && since > now) {
+                // The clock stepped back: the minute starts again from now,
+                // rather than ending at once or never.
                 m_timeUpAt.insert(user, now);
+                m_ledger->setSentHome(user, now);
+                continue;
+            }
+            if (!since.isValid() || since.secsTo(now) >= graceSeconds) {
+                m_actions.logOut(user);
+                m_timeUpAt.insert(user, QDateTime());
+                m_ledger->setSentHome(user, QDateTime());
             }
             continue;
         }

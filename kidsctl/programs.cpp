@@ -68,15 +68,21 @@ const QStringList kTerminals{
 const QStringList kOtherBrowsers{
     "/usr/bin/firefox",
     "/usr/lib/firefox/firefox", // /usr/bin/firefox is a script that runs this
+    "/usr/lib/firefox/firefox-bin",
     "/usr/bin/firefox-developer-edition",
     "/usr/lib/firefox-developer-edition/firefox",
+    "/usr/lib/firefox-developer-edition/firefox-bin",
     "/usr/bin/librewolf",
     "/usr/lib/librewolf/librewolf",
+    "/usr/lib/librewolf/librewolf-bin",
     "/usr/bin/zen-browser",
     "/opt/zen-browser-bin/zen",
     "/opt/zen-browser-bin/zen-bin",
+    "/opt/zen-browser/zen",
+    "/opt/zen-browser/zen-bin",
     "/usr/bin/floorp",
     "/usr/lib/floorp/floorp",
+    "/usr/lib/floorp/floorp-bin",
     // Several /usr/bin entries lead to a launcher script; the browser itself
     // can be run directly, so it's blocked too.
     "/usr/bin/brave",
