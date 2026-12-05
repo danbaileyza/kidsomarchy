@@ -135,8 +135,9 @@ touch "$HOME/.local/state/omarchy/done/agent-setup-invitation" "$HOME/.local/sta
 # Omarchy's Chromium flags load its bundled extensions (copy-url, yt-dlp,
 # WhatsApp). The kid policy blocks extensions, so Chromium greets the kid
 # with an error for each; kids don't need them, so don't ask for them.
+# (The same pattern as kExtensionFlagLine in browser.h.)
 if [ -f "$HOME/.config/chromium-flags.conf" ]; then
-  sed -i '/^--load-extension=/d' "$HOME/.config/chromium-flags.conf"
+  sed -i '/^[[:space:]]*--load-extension/d' "$HOME/.config/chromium-flags.conf"
 fi
 git config --global user.name >/dev/null 2>&1 || git config --global user.name "$1"
 git config --global user.email >/dev/null 2>&1 || git config --global user.email "$2@localhost"
@@ -358,8 +359,7 @@ int main(int argc, char *argv[]) {
             for (char **m = wheel ? wheel->gr_mem : nullptr; m && *m && !admin; ++m) admin = user == QString::fromLocal8Bit(*m);
             if (admin)
                 return fail(user + " is an admin (in the wheel group) and could undo every block, so they weren't added. "
-                            "Take that away first: sudo gpasswd -d " + user + " wheel (or, if wheel is their main group, "
-                            "sudo usermod -g " + user + " " + user + ")");
+                            "Take that away first: " + removeAdminCommand(user));
             out << "The account '" << user << "' already exists; using it.\n";
         } else {
             out.flush();

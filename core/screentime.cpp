@@ -49,7 +49,7 @@ bool TimeLedger::load(const QDate &today, QString *error) {
     };
     QHash<QString, qint64> used;
     QHash<QString, int> bonus;
-    QSet<QString> sentHome;
+    QHash<QString, QDateTime> sentHome;
     QFile file(m_path);
     if (file.exists()) {
         if (!file.open(QIODevice::ReadOnly)) return fail(QStringLiteral("can't read %1").arg(m_path));
@@ -67,7 +67,11 @@ bool TimeLedger::load(const QDate &today, QString *error) {
                 const auto k = it.value().toObject();
                 used.insert(it.key(), qMax<qint64>(0, qint64(k.value("seconds").toDouble())));
                 bonus.insert(it.key(), qMax(0, k.value("bonus_minutes").toInt()));
-                if (k.value("sent_home").toBool()) sentHome.insert(it.key());
+                const auto sent = k.value("sent_home");
+                if (sent.isString())
+                    sentHome.insert(it.key(), QDateTime::fromString(sent.toString(), Qt::ISODateWithMs));
+                else if (sent.toBool())
+                    sentHome.insert(it.key(), QDateTime());
             }
         }
     }
@@ -84,13 +88,19 @@ bool TimeLedger::update(const std::function<void()> &change, const QDate &today,
     const auto lockPath = (m_path + ".lock").toLocal8Bit();
     // Root's alone: on Linux anyone who can open a file can flock it, and a
     // kid holding this lock would stop the counting. An older install made it
-    // 0644, so it's tightened every time.
-    const int fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    // 0644, and a kid may still have that file open and locked, so changing
+    // its mode isn't enough: it's replaced, and the old lock holds nothing.
+    int fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    struct stat st;
+    if (fd >= 0 && (::fstat(fd, &st) != 0 || (st.st_mode & 07777) != 0600 || st.st_uid != ::geteuid())) {
+        ::close(fd);
+        ::unlink(lockPath.constData());
+        fd = ::open(lockPath.constData(), O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    }
     if (fd < 0) {
         if (error) *error = QStringLiteral("can't lock %1 (try sudo)").arg(m_path);
         return false;
     }
-    ::fchmod(fd, 0600);
     // Never wait forever: whoever holds it only reads and writes a small file.
     bool locked = false;
     for (int i = 0; i < 100 && !locked; ++i) {
@@ -121,10 +131,13 @@ bool TimeLedger::save() const {
     QSet<QString> users;
     for (auto it = m_used.cbegin(); it != m_used.cend(); ++it) users.insert(it.key());
     for (auto it = m_bonus.cbegin(); it != m_bonus.cend(); ++it) users.insert(it.key());
-    users.unite(m_sentHome);
+    for (auto it = m_sentHome.cbegin(); it != m_sentHome.cend(); ++it) users.insert(it.key());
     for (const auto &user : users) {
         QJsonObject k{{"seconds", double(m_used.value(user))}, {"bonus_minutes", m_bonus.value(user)}};
-        if (m_sentHome.contains(user)) k.insert("sent_home", true);
+        if (m_sentHome.contains(user)) {
+            const auto at = m_sentHome.value(user);
+            k.insert("sent_home", at.isValid() ? QJsonValue(at.toUTC().toString(Qt::ISODateWithMs)) : QJsonValue(true));
+        }
         kids.insert(user, k);
     }
     QSaveFile file(m_path);
@@ -156,7 +169,9 @@ void Timekeeper::tick(const QDateTime &now, const QList<KidSession> &sessions, c
         }
         if (onScreen) m_ledger->addSeconds(user, elapsed);
         if (!loggedIn) {
-            m_timeUpAt.remove(user);
+            // Gone after "time's up": coming back doesn't finish the minute.
+            if (m_ledger->sentHome(user)) m_timeUpAt.insert(user, QDateTime());
+            else m_timeUpAt.remove(user);
             m_lastRemaining.remove(user);
             continue;
         }
@@ -168,7 +183,7 @@ void Timekeeper::tick(const QDateTime &now, const QList<KidSession> &sessions, c
 
         if (remaining > 0) {
             m_timeUpAt.remove(user); // extra time was added
-            m_ledger->setSentHome(user, false);
+            m_ledger->clearSentHome(user);
             // Warn when passing 10, 5 and 1 minute left, saying how long is
             // really left (a kid logging in with 3 minutes hears "3").
             for (const int minutes : {10, 5, 1}) {
@@ -183,10 +198,12 @@ void Timekeeper::tick(const QDateTime &now, const QList<KidSession> &sessions, c
             continue;
         }
         if (m_ledger->sentHome(user)) {
-            // Already told today. This session gets the rest of its minute;
-            // a new one (logged in again) goes at once. Again every minute
-            // if still here.
-            if (!m_timeUpAt.contains(user) || m_timeUpAt.value(user).secsTo(now) >= graceSeconds) {
+            // Already told today. This session gets the rest of its minute
+            // (after a kidstime restart too); a new one (logged in again)
+            // goes at once. Again every minute if still here.
+            const auto since = m_timeUpAt.contains(user) ? m_timeUpAt.value(user) : m_ledger->sentHomeAt(user);
+            const qint64 waited = since.isValid() ? since.secsTo(now) : -1;
+            if (waited < 0 || waited >= graceSeconds) {
                 m_actions.logOut(user);
                 m_timeUpAt.insert(user, now);
             }
@@ -195,7 +212,7 @@ void Timekeeper::tick(const QDateTime &now, const QList<KidSession> &sessions, c
         // Noted as soon as "time's up" is said: logging out during the minute
         // and back in again must not start another one.
         m_timeUpAt.insert(user, now);
-        m_ledger->setSentHome(user, true);
+        m_ledger->setSentHome(user, now);
         m_actions.notify(user, QStringLiteral("Time's up for today!"),
                          QStringLiteral("You'll be logged out in a minute. See you tomorrow!"));
     }

@@ -426,9 +426,11 @@ seat that's on screen (logind's Active: the foreground console) it adds the
 time since the last check. A gap over 90 seconds (the laptop asleep) isn't
 counted. It warns in the kid's session (notify-send, run as the kid) at 10,
 5 and 1 minute left, saying how long is really left; at zero it says "Time's
-up for today!" and a minute later runs `loginctl terminate-user`. That's noted
-in the usage file (`sent_home`), so logging in again that day ends at the
-next check, within 30 seconds, with no second minute; extra time clears it. Today's use is kept in
+up for today!" and a minute later runs `loginctl terminate-user`. The time
+that was said is noted in the usage file (`sent_home`), so logging in again
+that day ends at the next check, within 30 seconds, with no second minute,
+and a kidstime restart during the minute keeps what's left of it; extra time
+clears it. Today's use is kept in
 `/var/lib/kidsomarchy-time/usage.json`, readable by everyone (Kids Home shows
 "⏱ 45 min left today") and writable only by root; a new day starts at zero.
 
@@ -625,7 +627,36 @@ Not fixed, and listed in the README: a kid's own downloads or USB stick, the
 lock screen counting as screen time, and the 30 seconds before a kid whose
 time is up is logged out again. agy's points about `python3 -m yt_dlp` and
 symlinked programs don't apply here: Arch's yt-dlp is a single zip app that
-kids can't read, and none of the blocked programs is a symlink.
+kids can't read, and symlinked programs are blocked where they lead.
+
+## Code review (2026-12-05)
+
+A code review of the seventh review's fixes found:
+
+- A kid who had opened and locked the old 0644 `usage.json.lock` kept that
+  lock after its mode was changed, and could still stop the counting. A lock
+  file that isn't root's own 0600 is now replaced, so the old lock holds
+  nothing.
+- `browser apply` blocked extensions, and the update hook runs it, but kids
+  set up earlier still had Omarchy's `--load-extension` line until the parent
+  ran `desktop apply`: an error box for each extension after every upgrade.
+  `browser apply` (as root) now removes that line itself, as the kid. Setup's
+  check and the removal use the same pattern, so they agree.
+- Chrome, Brave, Vivaldi and Edge's `/usr/bin` entries lead to launcher
+  scripts; the browsers themselves (under `/opt`) are now blocked too, and
+  the real programs of Opera, LibreWolf, Floorp, Zen and Firefox Developer
+  Edition.
+- A removed kid kept the kid shell when another kid's account was missing or
+  `--kid` was given. Former kids get bash back on every apply now.
+- Setup and `kid add` advised `gpasswd -d` when wheel is the account's main
+  group, which it can't remove; they now give `usermod -g` (with `groupadd`
+  first when the account has no group of its own).
+- A kidstime restart during the "time's up" minute logged the kid out at once:
+  `sent_home` now records when it was said (files from before only say
+  `true`, which counts as the minute being over).
+- The kid shell let `-eo vi` (an option group ending in `o`) and `-s` start an
+  interactive bash. Both are refused.
+- A failed write of `limits.json` wasn't retried; it is now, each check.
 
 ## Running it in development
 

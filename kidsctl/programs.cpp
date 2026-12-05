@@ -69,14 +69,28 @@ const QStringList kOtherBrowsers{
     "/usr/bin/firefox",
     "/usr/lib/firefox/firefox", // /usr/bin/firefox is a script that runs this
     "/usr/bin/firefox-developer-edition",
+    "/usr/lib/firefox-developer-edition/firefox",
     "/usr/bin/librewolf",
+    "/usr/lib/librewolf/librewolf",
     "/usr/bin/zen-browser",
+    "/opt/zen-browser-bin/zen",
+    "/opt/zen-browser-bin/zen-bin",
     "/usr/bin/floorp",
+    "/usr/lib/floorp/floorp",
+    // Several /usr/bin entries lead to a launcher script; the browser itself
+    // can be run directly, so it's blocked too.
     "/usr/bin/brave",
+    "/opt/brave-bin/brave",
+    "/opt/brave.com/brave/brave",
     "/usr/bin/google-chrome-stable",
+    "/usr/bin/google-chrome",
+    "/opt/google/chrome/chrome",
     "/usr/bin/vivaldi-stable",
+    "/opt/vivaldi/vivaldi-bin",
     "/usr/bin/microsoft-edge-stable",
+    "/opt/microsoft/msedge/msedge",
     "/usr/bin/opera",
+    "/usr/lib/opera/opera",
     "/usr/bin/epiphany",
     "/usr/bin/falkon",
     "/usr/bin/qutebrowser",
@@ -411,8 +425,9 @@ int programsCommand(const QStringList &args, const Settings &settings, const QSt
     }
 
     // Someone kidsctl gave its shell who is no longer a kid (kid remove)
-    // gets bash back, so their terminal works again.
-    if (root.isEmpty() && !keepOthers && sub == "apply") {
+    // gets bash back, so their terminal works again. Done even with --kid or
+    // a kid's account missing: only accounts not in the settings change.
+    if (root.isEmpty() && sub == "apply") {
         QStringList former;
         setpwent();
         while (const struct passwd *pw = getpwent())

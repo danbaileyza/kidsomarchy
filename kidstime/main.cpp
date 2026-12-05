@@ -84,15 +84,15 @@ QHash<QString, TimeSettings> loadLimits(const QString &path) {
     return out;
 }
 
-void saveLimits(const QString &path, const QHash<QString, TimeSettings> &limits) {
+bool saveLimits(const QString &path, const QHash<QString, TimeSettings> &limits) {
     QJsonObject kids;
     for (auto it = limits.cbegin(); it != limits.cend(); ++it)
         kids.insert(it.key(), QJsonObject{{"daily_minutes", it->dailyMinutes}, {"weekend_minutes", it->weekendMinutes}});
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly)) return;
+    if (!file.open(QIODevice::WriteOnly)) return false;
     file.setPermissions(QFile::ReadOwner | QFile::WriteOwner);
     file.write(QJsonDocument(kids).toJson());
-    file.commit();
+    return file.commit();
 }
 
 } // namespace
@@ -129,6 +129,8 @@ int main(int argc, char *argv[]) {
 
     const auto limitsPath = cli.value(state) + "/limits.json";
     auto known = loadLimits(limitsPath);
+    bool saved = true;  // limits.json matches `known`
+    bool saveWarned = false;
     QString lastError;
 
     auto check = [&] {
@@ -145,7 +147,14 @@ int main(int argc, char *argv[]) {
             for (auto it = now.cbegin(); !changed && it != now.cend(); ++it)
                 changed = !known.contains(it.key()) || known[it.key()].dailyMinutes != it->dailyMinutes ||
                           known[it.key()].weekendMinutes != it->weekendMinutes;
-            if (changed) saveLimits(limitsPath, now);
+            // Tried again each check until it's written, so a full disk
+            // doesn't leave old limits (or none) for after a restart.
+            if (changed || !saved) {
+                saved = saveLimits(limitsPath, now);
+                if (!saved && !saveWarned)
+                    qWarning().noquote() << "kidstime: can't save" << limitsPath << "; trying again each check";
+                saveWarned = !saved;
+            }
             known = now;
             lastError.clear();
         } else if (error != lastError) {

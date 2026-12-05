@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QProcess>
 #include <QTextStream>
 
 #include <fcntl.h>
@@ -102,6 +103,32 @@ bool writePolicy(const QString &path, const QJsonObject &policy, gid_t gid, bool
 
 } // namespace
 
+bool dropExtensionFlags(const QString &user, QString *error) {
+    const struct passwd *pw = getpwnam(user.toLocal8Bit().constData());
+    if (!pw || pw->pw_uid < 1000) {
+        *error = "'" + user + "' isn't a kid's account";
+        return false;
+    }
+    const auto home = QString::fromLocal8Bit(pw->pw_dir);
+    // Only rewritten when there's something to take out.
+    static const char *script = R"SH(
+f="$HOME/.config/chromium-flags.conf"
+[ -f "$f" ] || exit 0
+grep -q -- "$1" "$f" || exit 0
+sed -i "/$1/d" "$f"
+)SH";
+    QProcess run;
+    run.setWorkingDirectory(QFileInfo::exists(home) ? home : QStringLiteral("/"));
+    run.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+    run.start("runuser", {"-u", user, "--", "env", "HOME=" + home, "sh", "-c", script, "sh",
+                          QString::fromLatin1(kExtensionFlagLine)});
+    if (!run.waitForFinished(30000) || run.exitStatus() != QProcess::NormalExit || run.exitCode() != 0) {
+        *error = "couldn't take Omarchy's extensions out of " + user + "'s Chromium flags";
+        return false;
+    }
+    return true;
+}
+
 int browserCommand(const QStringList &args, const Settings &settings, const BrowserPolicy &policy,
                    const QString &onlyKid, const QString &policyDir, bool dryRun) {
     const auto sub = args.value(1);
@@ -176,6 +203,14 @@ int browserCommand(const QStringList &args, const Settings &settings, const Brow
                     continue;
                 }
                 out << "wrote " << path << (asRoot ? "" : "  (not root: owner left as you)") << "\n";
+            }
+            // Extensions are blocked, so a kid set up before that was the
+            // case would get an error box for each one Omarchy's Chromium
+            // flags still load. Run by the update hook, so it's done on
+            // upgrade, not only when the parent next runs desktop apply.
+            if (asRoot && policyDir.isEmpty() && !dryRun && !dropExtensionFlags(user, &error)) {
+                err << "kidsctl: " << user << ": " << error << Qt::endl;
+                ++failures;
             }
         }
         // Remove files for kids no longer in the settings.

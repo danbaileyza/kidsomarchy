@@ -49,13 +49,13 @@ public:
     int bonusMinutes(const QString &user) const { return m_bonus.value(user); }
     void addSeconds(const QString &user, qint64 seconds) { m_used[user] += seconds; }
     void addBonus(const QString &user, int minutes) { m_bonus[user] += minutes; }
-    // Logged out today because time ran out. Kept in the file, so logging in
-    // again (or kidstime restarting) doesn't start a fresh minute's grace.
+    // Told "time's up" today, and when. Kept in the file, so logging in again
+    // (or kidstime restarting) doesn't start a fresh minute's grace. The time
+    // is invalid when unknown (an older file): the minute counts as over.
     bool sentHome(const QString &user) const { return m_sentHome.contains(user); }
-    void setSentHome(const QString &user, bool sent) {
-        if (sent) m_sentHome.insert(user);
-        else m_sentHome.remove(user);
-    }
+    QDateTime sentHomeAt(const QString &user) const { return m_sentHome.value(user); }
+    void setSentHome(const QString &user, const QDateTime &at) { m_sentHome.insert(user, at); }
+    void clearSentHome(const QString &user) { m_sentHome.remove(user); }
     QDate day() const { return m_day; }
 
     // Seconds left today: the allowance plus extra time, less what's used.
@@ -67,7 +67,7 @@ private:
     QDate m_day;
     QHash<QString, qint64> m_used;
     QHash<QString, int> m_bonus;
-    QSet<QString> m_sentHome;
+    QHash<QString, QDateTime> m_sentHome;
 };
 
 // One of a kid's sessions, as logind reports it.
@@ -103,5 +103,8 @@ private:
     Actions m_actions;
     QDateTime m_last;
     QHash<QString, qint64> m_lastRemaining;  // to warn once per threshold
-    QHash<QString, QDateTime> m_timeUpAt;    // when "time's up" was said
+    // When this session's minute started. Invalid: the kid left after "time's
+    // up", so a new session goes at once. Missing (kidstime just started):
+    // the ledger's time is used.
+    QHash<QString, QDateTime> m_timeUpAt;
 };

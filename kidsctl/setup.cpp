@@ -1,5 +1,6 @@
 #include "setup.h"
 
+#include "browser.h"
 #include "browserpolicy.h"
 #include "programs.h"
 #include "screentime.h"
@@ -44,6 +45,18 @@ bool inGroup(const QString &user, const char *group) {
 }
 
 } // namespace
+
+QString removeAdminCommand(const QString &user) {
+    const struct group *wheel = getgrnam("wheel");
+    const struct passwd *pw = getpwnam(user.toLocal8Bit().constData());
+    if (!wheel || !pw || pw->pw_gid != wheel->gr_gid) return "sudo gpasswd -d " + user + " wheel";
+    QStringList steps;
+    if (!getgrnam(user.toLocal8Bit().constData())) steps << "sudo groupadd " + user;
+    steps << "sudo usermod -g " + user + " " + user;
+    for (char **m = wheel->gr_mem; m && *m; ++m)
+        if (user == QString::fromLocal8Bit(*m)) steps << "sudo gpasswd -d " + user + " wheel";
+    return steps.join(" && ");
+}
 
 Autologin findAutologin(const QString &root) {
     // SDDM's order: its defaults, then /etc/sddm.conf.d, then /etc/sddm.conf;
@@ -143,7 +156,7 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
             if (inGroup(k.user, "wheel"))
                 steps << Step{QStringLiteral("Take admin rights away from %1").arg(k.name),
                               QStringLiteral("%1's account is an admin, so it could undo every block.").arg(k.name),
-                              {"sudo gpasswd -d " + k.user + " wheel"}};
+                              {removeAdminCommand(k.user)}};
             ready << k.user;
         }
     }
@@ -311,7 +324,10 @@ int setupCommand(const QString &settingsPath, const ModelCatalog &models, const 
                 // bring back the "Failed to load extension" boxes.
                 else {
                     QFile flags(root + home + "/.config/chromium-flags.conf");
-                    if (flags.open(QIODevice::ReadOnly) && flags.readAll().contains("--load-extension")) noisy << user;
+                    static const QRegularExpression line(QString::fromLatin1(kExtensionFlagLine),
+                                                         QRegularExpression::MultilineOption);
+                    if (flags.open(QIODevice::ReadOnly) && line.match(QString::fromLocal8Bit(flags.readAll())).hasMatch())
+                        noisy << user;
                 }
             }
             if (!noisy.isEmpty())

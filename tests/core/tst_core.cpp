@@ -20,7 +20,9 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QtTest>
+#include <fcntl.h>
 #include <pwd.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 namespace {
@@ -736,6 +738,37 @@ private slots:
         keeper2.tick(t2 = t2.addSecs(30), {}, one); // she logged out herself
         keeper2.tick(t2 = t2.addSecs(30), onScreen, one); // and back in
         QCOMPARE(loggedOut, QStringList{"jamie"});
+        // Code review finding: kidstime restarting during the minute logged
+        // her out at once. The time "time's up" was said is in the file, so
+        // the rest of the minute is kept, and no more.
+        QVERIFY(early.save());
+        TimeLedger restarted(dir.filePath("early2.json"));
+        QVERIFY(restarted.load(today));
+        QDateTime t3(today, QTime(19, 0));
+        restarted.setSentHome("jamie", t3);
+        restarted.addSeconds("jamie", 60);
+        QVERIFY(restarted.save());
+        TimeLedger reloaded(dir.filePath("early2.json"));
+        QVERIFY(reloaded.load(today));
+        QCOMPARE(reloaded.sentHomeAt("jamie"), t3);
+        Timekeeper keeper3(&reloaded, {[&](const QString &u, const QString &t, const QString &) { said << u + ": " + t; },
+                                       [&](const QString &u) { loggedOut << u; }});
+        said.clear();
+        loggedOut.clear();
+        keeper3.tick(t3.addSecs(10), onScreen, one);
+        QVERIFY(said.isEmpty());
+        QVERIFY(loggedOut.isEmpty());
+        keeper3.tick(t3.addSecs(60), onScreen, one);
+        QCOMPARE(loggedOut, QStringList{"jamie"});
+        // An older file only said true: the minute counts as over.
+        QFile old(dir.filePath("early3.json"));
+        QVERIFY(old.open(QIODevice::WriteOnly));
+        old.write(R"({"day": "2026-12-07", "kids": {"jamie": {"seconds": 60, "sent_home": true}}})");
+        old.close();
+        TimeLedger older(dir.filePath("early3.json"));
+        QVERIFY(older.load(today));
+        QVERIFY(older.sentHome("jamie"));
+        QVERIFY(!older.sentHomeAt("jamie").isValid());
         // A new day starts at zero.
         QVERIFY(ledger.load(today.addDays(1)));
         QCOMPARE(ledger.usedSeconds("jamie"), 0);
@@ -785,8 +818,15 @@ private slots:
         const auto noOne = QFileDevice::Permissions{};
         QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), noOne);
         QVERIFY(QFile::setPermissions(path + ".lock", QFile::ReadOwner | QFile::WriteOwner | QFile::ReadGroup | QFile::ReadOther));
+        // Code review finding: a kid who opened and locked that old file
+        // still held it after its mode changed. It's replaced now, so their
+        // lock holds nothing.
+        const int kidFd = ::open(QFile::encodeName(path + ".lock").constData(), O_RDONLY | O_CLOEXEC);
+        QVERIFY(kidFd >= 0);
+        QCOMPARE(::flock(kidFd, LOCK_EX | LOCK_NB), 0);
         QVERIFY(service.update([&] {}, today));
         QCOMPARE(QFileInfo(path + ".lock").permissions() & (QFile::ReadGroup | QFile::ReadOther), noOne);
+        ::close(kidFd);
         // Review finding: a damaged file became a fresh day. Now it's an
         // error, nothing changes, and nothing is written over it.
         QFile f(path);

@@ -13,7 +13,8 @@ while [ $# -gt 0 ]; do
     --) shift; [ $# -gt 0 ] && run=yes; break ;;
     --rcfile|--init-file|-o|+o|-O|+O) shift ;;     # these take a value
     --*) ;;
-    [-+]*i*) run=no; break ;;                         # asks for an interactive shell
+    [-+]*i*|-*s*) run=no; break ;;                    # asks for an interactive shell, or reads stdin
+    [-+]*[oO]) shift ;;                               # a group ending in o or O: the value follows
     -*c*) run=yes ;;
     [-+]*) ;;
     *) run=yes; break ;;                              # a script
